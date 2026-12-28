@@ -1650,7 +1650,9 @@ def test_oidc_sign_in_and_internet_gate(client, monkeypatch):
         assert away.get("/parent", follow_redirects=False).headers["location"] == "/login"
         # Log out also signs out at the provider, then the gate is back
         r = away.post("/logout", follow_redirects=False)
-        assert r.headers["location"].startswith("https://idp.example/end-session/")
+        # a page, not a redirect: CSP form-action 'self' would block a redirect to the provider
+        assert r.status_code == 200 and 'http-equiv="refresh" content="0;url=https://idp.example/end-session/' in r.text
+        assert "nav-logout" not in r.text
         assert away.get("/", follow_redirects=False).status_code == 303
         # Parent group: straight into the parent area
         claims.update(sub="u-dad", groups=["CM parents"], given_name="Dad")

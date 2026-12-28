@@ -917,7 +917,9 @@ async def logout(request: Request) -> RedirectResponse:
     target = await oidc.logout_target(request)
     oidc.clear(request)
     if target != "/":
-        return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
+        # Not a redirect: the CSP's form-action 'self' stops a form POST from
+        # being redirected to another site, so a page sends the browser on.
+        return _render(request, "signout.html", target=target)
     return _redirect("/", msg="Logged out.")
 
 
