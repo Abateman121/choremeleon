@@ -34,8 +34,9 @@
   <form method="post" action="/admin/settings" class="settings-form" autocomplete="off">
     {% for s in settings %}
       {% set k = s.spec.key %}
-      <div class="form-row{% if k in ('smtp_use_tls','alerts_enabled','pushover_enabled','digest_enabled') %} form-row-checkbox{% endif %}">
-        {% if k in ('smtp_use_tls','alerts_enabled','pushover_enabled','digest_enabled') %}
+      <div class="form-row{% if k in bool_settings %} form-row-checkbox{% endif %}">
+        {% if k == 'oidc_enabled' %}<h3 class="settings-subhead">🔐 Sign-in (OpenID Connect)</h3><p class="muted small">Redirect URI to enter at the provider: <code>{{ request.url_for('oidc_callback') }}</code> (and the same path on every address you open Choremeleon at).</p>{% endif %}
+        {% if k in bool_settings %}
           <label><input type="checkbox" name="{{ k }}" {% if s.value == 'true' %}checked{% endif %}{% if s.locked %} disabled{% endif %}> {{ s.spec.description }}</label>
         {% else %}
           <label for="set-{{ k }}">{{ s.spec.description }}</label>

@@ -430,18 +430,41 @@ def parent_must_dos_add(
     kid_ids: Annotated[list[int], Form()] = [],  # noqa: B006
     days: Annotated[list[str], Form()] = [],  # noqa: B006
     emoji: Annotated[str, Form()] = "✅",
+    take_turns: Annotated[str, Form()] = "",
+    first_kid: Annotated[int, Form()] = 0,
+    turn_start: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     name = name.strip()[:128]
     day_str = _days_from_form(days)
     if not name or not kid_ids or not day_str:
         return redirect("/parent/must-dos", error="Give it a name, pick at least one kid and one day.")
-    kids = [db.get(models.Kid, k) for k in kid_ids]
-    for kid in filter(None, kids):
-        db.add(models.RequiredChore(kid_id=kid.id, name=name, emoji=(emoji.strip() or "✅")[:8], days=day_str))
+    kids = sorted(filter(None, (db.get(models.Kid, k) for k in set(kid_ids))), key=lambda k: k.name.lower())
+    turns = take_turns == "on" and len(kids) > 1
+    if turns:
+        start = _turn_date(turn_start)
+        if start is None:
+            return redirect("/parent/must-dos", error="Pick the day the first turn is on (from a week ago up to a month ahead).")
+        first = next((i for i, k in enumerate(kids) if k.id == first_kid), 0)
+        kids = kids[first:] + kids[:first]
+    for i, kid in enumerate(kids):
+        db.add(models.RequiredChore(
+            kid_id=kid.id, name=name, emoji=(emoji.strip() or "✅")[:8], days=day_str,
+            turn_every=len(kids) if turns else None, turn_start=start + timedelta(days=i) if turns else None,
+        ))
     db.commit()
-    who = ", ".join(k.name for k in kids if k)
-    return redirect("/parent/must-dos", msg=f"Added must-do '{name}' for {who}.")
+    who = (" then ".join if turns else ", ".join)(k.name for k in kids)
+    return redirect("/parent/must-dos", msg=f"Added must-do '{name}' for {who}" + (", taking turns." if turns else "."))
+
+
+def _turn_date(value: str) -> date | None:
+    """A turn's start day from a form: ISO date, from a week ago up to a month ahead."""
+    try:
+        day = date.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    now = today()
+    return day if now - timedelta(days=7) <= day <= now + timedelta(days=31) else None
 
 
 @parent_router.post("/parent/must-dos/day")
@@ -578,6 +601,7 @@ def parent_must_dos_edit(
     days: Annotated[list[str], Form()] = [],  # noqa: B006
     emoji: Annotated[str, Form()] = "✅",
     is_active: Annotated[str, Form()] = "",
+    next_turn: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     chore = db.get(models.RequiredChore, chore_id)
@@ -589,6 +613,11 @@ def parent_must_dos_edit(
     chore.name = name.strip()[:128]
     chore.emoji = (emoji.strip() or "✅")[:8]
     chore.days = day_str
+    if chore.turn_every and next_turn:
+        start = _turn_date(next_turn)
+        if start is None:
+            return redirect("/parent/must-dos", error="Pick the next turn from a week ago up to a month ahead.")
+        chore.turn_start = start
     chore.is_active = is_active == "on"
     db.commit()
     return redirect("/parent/must-dos", msg=f"Updated '{chore.name}'.")

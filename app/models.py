@@ -8,7 +8,7 @@ value does not retroactively change history.
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -570,6 +570,9 @@ class RequiredChore(Base):
     emoji: Mapped[str] = mapped_column(String(8), default="✅", nullable=False)
     # Weekdays it applies to, as digits Monday=0 .. Sunday=6 ("0123456" = every day).
     days: Mapped[str] = mapped_column(String(7), default="0123456", nullable=False)
+    # Taking turns (v0.29.0): due every `turn_every` days counted from `turn_start`, on top of the weekdays.
+    turn_every: Mapped[int | None] = mapped_column(Integer)
+    turn_start: Mapped[date | None] = mapped_column(Date)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
@@ -579,11 +582,23 @@ class RequiredChore(Base):
     def applies_on(self, weekday: int) -> bool:
         return str(weekday) in (self.days or "")
 
+    def on_turn(self, day: date) -> bool:
+        """For a must-do kids take turns on: is `day` this kid's turn? Always true otherwise."""
+        if not self.turn_every or self.turn_every < 2 or self.turn_start is None:
+            return True
+        return (day - self.turn_start).days % self.turn_every == 0
+
+    def next_turn(self, day: date) -> date:
+        """The first day from `day` on that is this kid's turn."""
+        if not self.turn_every or self.turn_every < 2 or self.turn_start is None:
+            return day
+        return day + timedelta(days=(self.turn_start - day).days % self.turn_every)
+
     def due_on(self, day: date, change: str | None = None) -> bool:
         """Is it on the kid's list that day? `change` is the day's RequiredDayChange action, if any."""
         if change is not None:
             return change == DAY_ADD
-        return self.is_active and self.applies_on(day.weekday())
+        return self.is_active and self.applies_on(day.weekday()) and self.on_turn(day)
 
 
 DAY_ADD = "add"

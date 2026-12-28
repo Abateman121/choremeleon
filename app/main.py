@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, ereader, logfile, models, notify, payday, reading, required, riddles, timed
+from app import achievements, admin, ereader, logfile, models, notify, oidc, payday, reading, required, riddles, timed
 from app import badges as badge_awards
 from app.auth import (
     SESSION_EPOCH_SETTING,
@@ -163,6 +163,15 @@ async def _overflow_is_not_found(request: Request, exc: OverflowError):  # noqa:
 
 
 @app.middleware("http")
+async def internet_signin_gate(request: Request, call_next):
+    """Internet visitors sign in first when the admin turned that on (app/oidc.py)."""
+    blocked = oidc.gate_redirect(request)
+    if blocked is not None:
+        return blocked
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def admin_setup_gate(request: Request, call_next):
     if getattr(request.app.state, "admin_setup_needed", False):
         # An admin may have been created from the CLI since startup.
@@ -242,6 +251,7 @@ app.add_middleware(SecureCookieOnHttps)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(admin.router)
+app.include_router(oidc.router)
 app.include_router(reading.router)
 app.include_router(ereader.router)
 app.include_router(required.router)
@@ -876,8 +886,8 @@ def _safe_next(next_path: str) -> str:
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_form(request: Request, next: str = "/parent") -> HTMLResponse:  # noqa: A002 - query name
-    return _render(request, "login.html", next=_safe_next(next))
+def login_form(request: Request, next: str = "/parent", db: Session = Depends(get_db)) -> HTMLResponse:  # noqa: A002 - query name
+    return _render(request, "login.html", next=_safe_next(next), oidc=oidc.config(db))
 
 
 @app.post("/login")
@@ -901,9 +911,13 @@ def login_submit(
 
 
 @app.post("/logout")
-def logout(request: Request) -> RedirectResponse:
-    """POST only, so another site can't log the parent out with a link."""
-    request.session.pop(SESSION_KEY, None)
+async def logout(request: Request) -> RedirectResponse:
+    """POST only, so another site can't log the parent out with a link. Someone
+    signed in through OpenID Connect is also signed out at the provider."""
+    target = await oidc.logout_target(request)
+    oidc.clear(request)
+    if target != "/":
+        return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
     return _redirect("/", msg="Logged out.")
 
 

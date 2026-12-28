@@ -14,9 +14,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app import achievements
-from app.auth import ADMIN_SESSION_KEY, is_authenticated, require_kid_pin
+from app.auth import ADMIN_SESSION_KEY, is_authenticated, is_family, require_kid_pin
 
-APP_VERSION = "0.28.0"
+APP_VERSION = "0.29.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -83,6 +83,7 @@ def render(request: Request, template_name: str, **context) -> HTMLResponse:
     """Render a template with the standard context (auth state, flashes)."""
     base = {
         "is_parent": is_authenticated(request),
+        "is_signed_in": is_family(request),
         "is_admin": bool(request.session.get(ADMIN_SESSION_KEY)),
         "admin_setup_needed": getattr(request.app.state, "admin_setup_needed", False),
         "msg": request.query_params.get("msg"),

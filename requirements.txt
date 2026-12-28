@@ -6,6 +6,9 @@ sqlalchemy>=2.0,<2.1
 jinja2>=3.1,<4
 python-multipart>=0.0.9
 itsdangerous>=2.2,<3
+# Sign in with OpenID Connect (Authentik etc.); Authlib fetches with httpx
+authlib>=1.6,<2
+httpx>=0.27,<0.29
 # E-reader: draws the pages of PDF books
 pypdfium2>=4.30,<6
 pillow>=11.3,<13

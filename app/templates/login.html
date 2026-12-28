@@ -24,6 +24,10 @@
     >
     <button type="submit" class="btn btn-primary btn-large">Unlock</button>
   </form>
+  {% if oidc and oidc.ready %}
+  <p class="login-or muted">or</p>
+  <a class="btn btn-large btn-sso" href="/auth/oidc/login?next={{ (next or '/parent') | urlencode }}">🔐 {{ oidc.button_text }}</a>
+  {% endif %}
   <p class="muted small">Default PIN is <code>1234</code> — change it in <code>.env</code>.</p>
 </section>
 

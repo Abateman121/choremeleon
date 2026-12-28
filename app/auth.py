@@ -97,6 +97,22 @@ def is_authenticated(request: Request) -> bool:
     return isinstance(given, str) and hmac.compare_digest(given, parent_stamp())
 
 
+FAMILY_SESSION_KEY = "family_signin"
+FAMILY_SUB_KEY = "family_sub"
+
+
+def family_stamp(subject: str) -> str:
+    """Stamp for a family member signed in through OpenID Connect (see app/oidc.py)."""
+    return _stamp("family", subject)
+
+
+def is_family(request: Request) -> bool:
+    """Signed in through OpenID Connect (any role). "Log out all devices" ends it too."""
+    given, subject = request.session.get(FAMILY_SESSION_KEY), request.session.get(FAMILY_SUB_KEY)
+    return isinstance(given, str) and isinstance(subject, str) and bool(subject) \
+        and hmac.compare_digest(given, family_stamp(subject))
+
+
 # ---------------------------------------------------------------------------
 # Rate limiting
 # ---------------------------------------------------------------------------

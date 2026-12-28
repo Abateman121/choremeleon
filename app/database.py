@@ -124,6 +124,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("chore_completions", "base_points", "INTEGER"),
     # weekly limit on quiz points that count (v0.24.0)
     ("kids", "quiz_week_cap", "INTEGER"),
+    # must-dos kids take turns on (v0.29.0)
+    ("required_chores", "turn_every", "INTEGER"),
+    ("required_chores", "turn_start", "DATE"),
 ]
 
 _ADDED_INDEXES: list[str] = [

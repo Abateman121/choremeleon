@@ -1627,3 +1627,22 @@ a.mdw-name { color: inherit; text-decoration: underline dotted; text-underline-o
 #dc-other { width: 100%; }
 .day-change-new { display: flex; gap: 6px; }
 .day-change-new input { flex: 1; min-width: 0; }
+
+/* Phones: keep the header and History tables inside the screen (issue #90) */
+@media (max-width: 480px) {
+  .brand { gap: 6px; font-size: 1rem; }
+  .brand-logo { width: 30px; height: 30px; }
+  .topnav { gap: 4px; min-width: 0; }
+  .topnav a.nav-admin { padding: 6px 8px; }
+  .topnav button.nav-logout { white-space: nowrap; padding: 4px; }
+  .theme-toggle { padding: 6px 4px; }
+  .app-version { padding: 2px 6px; font-size: 0.65rem; }
+}
+@media (max-width: 600px) {
+  .history-row-actions { flex-wrap: wrap; }
+}
+
+/* Sign in with OpenID Connect (v0.29.0) */
+.login-or { margin: 14px 0 8px; }
+.btn-sso { display: inline-block; text-align: center; }
+.settings-subhead { margin: 18px 0 4px; font-size: 1.05rem; }

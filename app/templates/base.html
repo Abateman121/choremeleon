@@ -33,6 +33,7 @@
         <form method="post" action="/logout" class="nav-logout-form"><button type="submit" class="nav-logout">Log out</button></form>
       {% else %}
         <a href="/login" class="nav-admin">Parent</a>
+        {% if is_signed_in %}<form method="post" action="/logout" class="nav-logout-form"><button type="submit" class="nav-logout">Log out</button></form>{% endif %}
       {% endif %}
       <span class="app-version" title="App version">v{{ app_version }}</span>
     </nav>

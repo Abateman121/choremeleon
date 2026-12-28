@@ -1561,3 +1561,107 @@ def test_blank_description_saves(client):
         db.delete(chore)
         db.delete(reward)
         db.commit()
+
+
+def test_must_do_take_turns(client):
+    from datetime import timedelta
+
+    from app import achievements, required
+
+    today = achievements.local_today()
+    with _db() as db:
+        a, b = models.Kid(name="Turn Ann"), models.Kid(name="Turn Bob")
+        db.add_all([a, b])
+        db.commit()
+        a_id, b_id = a.id, b.id
+    r = client.post("/parent/must-dos/add", data={
+        "name": "Feed the turtle", "kid_ids": [a_id, b_id], "days": list("0123456"),
+        "take_turns": "on", "first_kid": b_id, "turn_start": today.isoformat()}, follow_redirects=False)
+    assert "Turn+Bob+then+Turn+Ann" in r.headers["location"]
+    with _db() as db:
+        ann = db.execute(select(models.RequiredChore).where(models.RequiredChore.kid_id == a_id)).scalar_one()
+        bob = db.execute(select(models.RequiredChore).where(models.RequiredChore.kid_id == b_id)).scalar_one()
+        for n in range(10):  # alternates every day, across weeks
+            day = today + timedelta(days=n)
+            assert bob.due_on(day) == (n % 2 == 0) and ann.due_on(day) == (n % 2 == 1)
+        assert [c.name for c, _ in required.todays_list(db, b_id)] == ["Feed the turtle"]
+        assert required.todays_list(db, a_id) == []
+        assert ann.next_turn(today) == today + timedelta(days=1)
+        ann_id = ann.id
+    page = client.get("/parent/must-dos").text
+    assert "takes turns, next today" in page and "Next turn" in page
+    # moving Ann's turns to today
+    client.post(f"/parent/must-dos/{ann_id}/edit", data={"name": "Feed the turtle", "days": list("0123456"),
+                                                       "is_active": "on", "next_turn": today.isoformat()})
+    with _db() as db:
+        assert db.get(models.RequiredChore, ann_id).due_on(today)
+    # a date too far out is refused; one kid alone never takes turns
+    r = client.post("/parent/must-dos/add", data={"name": "X", "kid_ids": [a_id, b_id], "days": list("0123456"),
+                    "take_turns": "on", "turn_start": (today + timedelta(days=90)).isoformat()}, follow_redirects=False)
+    assert "error" in r.headers["location"]
+    client.post("/parent/must-dos/add", data={"name": "Solo", "kid_ids": [a_id], "days": list("0123456"), "take_turns": "on",
+                                              "turn_start": today.isoformat()})
+    with _db() as db:
+        assert db.execute(select(models.RequiredChore).where(models.RequiredChore.name == "Solo")).scalar_one().turn_every is None
+
+
+def test_oidc_sign_in_and_internet_gate(client, monkeypatch):
+    from app import notify, oidc
+
+    with _db() as db:
+        for key, value in {
+            "oidc_enabled": "true", "oidc_issuer": "https://idp.example/application/o/cm/",
+            "oidc_client_id": "cm", "oidc_client_secret": "s3cret", "oidc_button_text": "Sign in with Authentik",
+            "oidc_parent_group": "CM parents", "oidc_family_group": "CM family", "remote_signin_required": "true",
+        }.items():
+            notify.set_setting(db, key, value)
+        db.commit()
+    claims = {}
+
+    async def fake_exchange(request, cfg):
+        return dict(claims)
+
+    async def fake_end(cfg, back_to):
+        return "https://idp.example/end-session/?post_logout_redirect_uri=" + back_to
+
+    monkeypatch.setattr(oidc, "exchange", fake_exchange)
+    monkeypatch.setattr(oidc, "end_session_url", fake_end)
+
+    # At home nothing changes
+    assert client.get("/", follow_redirects=False).status_code == 200
+    with TestClient(app, client=("8.8.8.8", 50000)) as away:
+        r = away.get("/rewards", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/signin?next=%2Frewards"
+        assert away.get("/login", follow_redirects=False).status_code == 303  # the PIN alone isn't enough from outside
+        assert away.post("/logout", follow_redirects=False).status_code == 403
+        assert away.get("/static/style.css").status_code == 200
+        page = away.get("/signin").text
+        assert "Sign in with Authentik" in page and "/auth/oidc/login?next=/" in page
+        # Not in either group: refused
+        claims.update(sub="stranger", groups=["Other"])
+        r = away.get("/auth/oidc/callback?code=x&state=y", follow_redirects=False)
+        assert "error" in r.headers["location"] and away.get("/", follow_redirects=False).status_code == 303
+        # Family member: in, with a Log out button, but not a parent
+        claims.update(sub="u-ann", groups=["CM family"], given_name="Ann")
+        r = away.get("/auth/oidc/callback?code=x&state=y", follow_redirects=False)
+        assert "Welcome" in r.headers["location"]
+        home = away.get("/")
+        assert home.status_code == 200 and "Log out" in home.text
+        assert away.get("/parent", follow_redirects=False).headers["location"] == "/login"
+        # Log out also signs out at the provider, then the gate is back
+        r = away.post("/logout", follow_redirects=False)
+        assert r.headers["location"].startswith("https://idp.example/end-session/")
+        assert away.get("/", follow_redirects=False).status_code == 303
+        # Parent group: straight into the parent area
+        claims.update(sub="u-dad", groups=["CM parents"], given_name="Dad")
+        r = away.get("/auth/oidc/callback?code=x&state=y", follow_redirects=False)
+        assert r.headers["location"].startswith("/parent")
+        assert away.get("/parent").status_code == 200
+        away.post("/logout")
+    # Gate off again: the internet sees the app as before
+    with _db() as db:
+        notify.set_setting(db, "remote_signin_required", "false")
+        db.commit()
+    with TestClient(app, client=("8.8.8.8", 50000)) as away:
+        assert away.get("/", follow_redirects=False).status_code == 200
+    assert oidc.role_for({"groups": "CM parents"}, oidc.Config(True, "i", "c", "s", "b", "groups", "CM parents", "", False, False)) == "parent"

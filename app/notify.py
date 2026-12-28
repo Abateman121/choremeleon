@@ -61,6 +61,17 @@ SETTINGS: list[SettingSpec] = [
     SettingSpec("digest_time", "19:00", "Digest send time (24h, local)"),
     SettingSpec("digest_recipients", "", "Digest recipients (comma-separated emails)"),
     SettingSpec("app_base_url", "", "Public URL of this app, for links in emails"),
+    # Sign in with OpenID Connect (v0.29.0, app/oidc.py)
+    SettingSpec("oidc_enabled", "false", "Sign in with OpenID Connect (e.g. Authentik)"),
+    SettingSpec("oidc_issuer", "", "OIDC issuer URL (e.g. https://auth.example.com/application/o/choremeleon/)"),
+    SettingSpec("oidc_client_id", "", "OIDC client ID"),
+    SettingSpec("oidc_client_secret", "", "OIDC client secret", secret=True),
+    SettingSpec("oidc_button_text", "Sign in with SSO", "Sign-in button text"),
+    SettingSpec("oidc_groups_claim", "groups", "Groups claim in the ID token"),
+    SettingSpec("oidc_parent_group", "", "Group whose members sign in as a parent"),
+    SettingSpec("oidc_family_group", "", "Group allowed to sign in (empty = anyone the provider lets through)"),
+    SettingSpec("oidc_auto_launch", "false", "Skip the button: go straight to the provider when sign-in is needed"),
+    SettingSpec("remote_signin_required", "false", "Visitors from the internet must sign in first (home network, VPN and Tailscale never do)"),
 ]
 SETTINGS_BY_KEY = {s.key: s for s in SETTINGS}
 SECRET_SETTING_KEYS = [s.key for s in SETTINGS if s.secret]

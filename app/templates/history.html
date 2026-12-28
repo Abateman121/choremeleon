@@ -26,7 +26,7 @@
     <strong>{% if week_is_current %}This week so far{% else %}Week of {{ week_shown.strftime('%a %b %-d') }}{% endif %}</strong>
     {% if week_next %}<a href="/parent/history?week={{ week_next.isoformat() }}#weekly-results" class="btn btn-small btn-ghost">Newer →</a>{% else %}<span></span>{% endif %}
   </nav>
-  <table class="history-table week-results">
+  <div class="table-scroll"><table class="history-table week-results">
     <thead>
       <tr><th></th><th>Kid</th><th>Score</th><th>Earned</th><th>Bonus</th><th>Redeemed</th><th>Deducted</th><th>Badges</th><th>Payday</th></tr>
     </thead>
@@ -45,14 +45,14 @@
         </tr>
       {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   <p class="muted small">Score ranks like the home leaderboard: points earned that week plus deductions (redeeming doesn't lower it, and bonus points don't raise it). Champion of the Week goes to whoever is first here when the week ends.</p>
 </section>
 
 <section class="card">
   <h2 class="section-title">✅ Chore Completions</h2>
   {% if completions %}
-    <table class="history-table">
+    <div class="table-scroll"><table class="history-table">
       <thead>
         <tr><th>When</th><th>Kid</th><th>Chore</th><th>Status</th><th>Points</th><th>Note</th><th></th></tr>
       </thead>
@@ -98,7 +98,7 @@
           </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   {% else %}
     <p class="muted">No completions yet.</p>
   {% endif %}
@@ -107,7 +107,7 @@
 <section class="card">
   <h2 class="section-title">➕ Points added by a parent</h2>
   {% if additions %}
-    <table class="history-table">
+    <div class="table-scroll"><table class="history-table">
       <thead>
         <tr><th>When</th><th>Kid</th><th>Reason</th><th>Points</th><th></th></tr>
       </thead>
@@ -139,7 +139,7 @@
           </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   {% else %}
     <p class="muted">No points added yet.</p>
   {% endif %}
@@ -148,7 +148,7 @@
 <section class="card">
   <h2 class="section-title">➖ Deductions</h2>
   {% if deductions %}
-    <table class="history-table">
+    <div class="table-scroll"><table class="history-table">
       <thead>
         <tr><th>When</th><th>Kid</th><th>Category</th><th>Reason</th><th>Points</th><th></th></tr>
       </thead>
@@ -170,7 +170,7 @@
           </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   {% else %}
     <p class="muted">No deductions yet.</p>
   {% endif %}
@@ -179,7 +179,7 @@
 <section class="card">
   <h2 class="section-title">🎁 Reward Redemptions</h2>
   {% if redemptions %}
-    <table class="history-table">
+    <div class="table-scroll"><table class="history-table">
       <thead>
         <tr><th>When</th><th>Kid</th><th>Reward</th><th>Status</th><th>Cost</th><th>Note</th><th></th></tr>
       </thead>
@@ -215,7 +215,7 @@
           </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   {% else %}
     <p class="muted">No redemptions yet.</p>
   {% endif %}

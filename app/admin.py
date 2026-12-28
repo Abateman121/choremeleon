@@ -311,6 +311,7 @@ def _dashboard(
         admin=admin,
         admins=admins,
         settings=settings,
+        bool_settings=_BOOL_SETTINGS,
         smtp_ready=notify.smtp_configured(db),
         email_log=notify.recent_email_log(db, category=category),
         log_category=category,
@@ -367,7 +368,8 @@ def admin_api_key_delete(
     return redirect("/admin", msg=f"Revoked key '{name}'. Anything using it stops working now.")
 
 
-_BOOL_SETTINGS = {"smtp_use_tls", "alerts_enabled", "pushover_enabled", "digest_enabled"}
+_BOOL_SETTINGS = {"smtp_use_tls", "alerts_enabled", "pushover_enabled", "digest_enabled",
+                  "oidc_enabled", "oidc_auto_launch", "remote_signin_required"}
 
 
 @router.post("/admin/settings")
