@@ -62,6 +62,10 @@
 </section>
 {% endif %}
 
+{% if excused_today %}
+<p class="card">🎟️ Excused today: {{ excused_today|map(attribute='name')|join(', ') }}</p>
+{% endif %}
+
 {% if payday_status %}
 {% set p = payday_status %}
 <section class="card payday {{ 'payday-ok' if p.earned else 'payday-lost' }}">

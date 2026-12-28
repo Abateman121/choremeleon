@@ -588,11 +588,13 @@ class RequiredChore(Base):
 
 DAY_ADD = "add"
 DAY_SKIP = "skip"
+DAY_EXCUSE = "excuse"
 
 
 class RequiredDayChange(Base):
     """A one-day change to the must-do schedule (v0.26.0): "add" puts a must-do on
-    that day's list, "skip" takes it off. The weekly schedule isn't touched. A typed
+    that day's list, "skip" takes it off (the old half of a swap), "excuse" (v0.28.0)
+    forgives it: it wasn't done, but doesn't count as missed. The weekly schedule isn't touched. A typed
     one-day must-do is a RequiredChore without weekdays plus an "add"."""
 
     __tablename__ = "required_day_changes"

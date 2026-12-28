@@ -1382,7 +1382,7 @@ def test_must_do_one_day_changes(client):
 
     # Swap for a paused must-do, tomorrow only
     page = client.get(f"/parent/must-dos?day={tomorrow}&kid={kid_id}&chore={koda_id}").text
-    assert "Skip just this day" in page and "Swap just this day" in page
+    assert "Excuse just this day" in page and "Swap just this day" in page
     assert "instead+of" in change("swap", chore_id=koda_id, other_id=vac_id)
     assert names(tomorrow) == ["Vacuum"] and names(today) == names(tomorrow + timedelta(days=7)) == ["Brush dog"]
     page = client.get(f"/parent/must-dos?week={tomorrow}").text
@@ -1390,7 +1390,9 @@ def test_must_do_one_day_changes(client):
     assert "Put it back" in client.get(f"/parent/must-dos?day={tomorrow}&kid={kid_id}&chore={koda_id}").text
     # Undo both halves: no changes left over
     change("back", chore_id=koda_id)
-    change("skip", chore_id=vac_id)
+    with _db() as db:
+        required.set_on_day(db, db.get(models.RequiredChore, vac_id), tomorrow, False)
+        db.commit()
     assert names(tomorrow) == ["Brush dog"]
     with _db() as db:
         assert not payday.day_changes(db, today, tomorrow)
@@ -1402,15 +1404,16 @@ def test_must_do_one_day_changes(client):
     with _db() as db:
         garage = db.execute(select(models.RequiredChore).where(models.RequiredChore.name == "Clean garage")).scalar_one()
         garage_id = garage.id
-    change("skip", chore_id=garage_id)
     with _db() as db:
+        required.set_on_day(db, db.get(models.RequiredChore, garage_id), tomorrow, False)
+        db.commit()
         assert db.get(models.RequiredChore, garage_id) is None
 
-    # Refused: past days, too far ahead, another kid's must-do, nothing picked, bad input
-    for loc in (change("skip", day=today - timedelta(days=1), chore_id=koda_id),
-                change("skip", day=today + timedelta(days=30), chore_id=koda_id),
-                change("skip", chore_id=theirs_id), change("add", other_id=theirs_id), change("add"),
-                change("skip", day="nope", chore_id=koda_id), change("boom", chore_id=koda_id)):
+    # Refused: more than a week back, too far ahead, another kid's must-do, nothing picked, bad input
+    for loc in (change("excuse", day=today - timedelta(days=15), chore_id=koda_id),
+                change("excuse", day=today + timedelta(days=30), chore_id=koda_id),
+                change("excuse", chore_id=theirs_id), change("add", other_id=theirs_id), change("add"),
+                change("excuse", day="nope", chore_id=koda_id), change("boom", chore_id=koda_id)):
         assert "error=" in loc
     assert names(tomorrow) == ["Brush dog"]
     for q in ("day=nope&kid=1", f"day={tomorrow}&kid=99999", f"day={tomorrow}&kid={kid_id}&chore={theirs_id}"):
@@ -1423,12 +1426,12 @@ def test_must_do_one_day_changes(client):
         db.commit()
         chore_id = chore.id
     client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id})
-    assert "Sent+for+approval" in change("skip", day=today, chore_id=koda_id)
+    assert "Sent+for+approval" in change("excuse", day=today, chore_id=koda_id)
     with _db() as db:
         assert required.gate_open(db, kid_id)
     change("back", day=today, chore_id=koda_id)
     client.post(f"/parent/must-dos/{koda_id}/toggle")
-    assert "Untick" in change("skip", day=today, chore_id=koda_id)
+    assert "Untick" in change("excuse", day=today, chore_id=koda_id)
 
     # Payday: a skipped day isn't missed, an added paused one counts
     past = today - timedelta(days=3)
@@ -1450,6 +1453,90 @@ def test_must_do_one_day_changes(client):
     with _db() as db:
         for table in (models.RequiredCheck, models.RequiredDayChange):
             assert not db.execute(select(table).where(table.required_chore_id == vac_id)).first()
+
+
+def test_excused_must_dos(client):
+    from datetime import datetime, timedelta
+
+    from app import achievements, notify, payday, required
+
+    today = achievements.local_today()
+    monday = achievements.start_of_week()
+    last = monday - timedelta(days=7)
+    with _db() as db:
+        kid = models.Kid(name="Xmas Kid", payday_amount="$5")
+        db.add(kid)
+        db.flush()
+        old = datetime(2026, 1, 1)
+        bed = models.RequiredChore(kid_id=kid.id, name="Xmas bed", days="0123456", created_at=old)
+        dust = models.RequiredChore(kid_id=kid.id, name="Xmas dust", days="0123456", created_at=old)
+        db.add_all([bed, dust])
+        db.flush()
+        # Last week: two days missed, one of them with one must-do ticked
+        for i in range(7):
+            for c in (bed, dust):
+                if i != 2 and not (i == 4 and c is dust):
+                    db.add(models.RequiredCheck(required_chore_id=c.id, day=last + timedelta(days=i)))
+        notify.set_setting(db, payday.SINCE_KEY, last.isoformat())
+        row = models.PaydayWeek(kid_id=kid.id, week=last, amount="$5", days=7, missed=2, earned=False)
+        db.add(row)
+        db.commit()
+        kid_id, bed_id, dust_id, row_id = kid.id, bed.id, dust.id, row.id
+
+    def post(path, **data):
+        return client.post(f"/parent/must-dos/{path}", data=data, follow_redirects=False).headers["location"]
+
+    def result():
+        with _db() as db:
+            r = db.get(models.PaydayWeek, row_id)
+            return r.days, r.missed, r.earned
+
+    # A whole past day: no longer missed, and the settled Payday is worked out again
+    wed, fri = last + timedelta(days=2), last + timedelta(days=4)
+    page = client.get(f"/parent/must-dos?excuse_day={wed}").text
+    assert "Excuse Wednesday" in page and "Xmas bed, Xmas dust" in page
+    assert "counts+as+earned" in post("excuse-day", day=wed, kid_id=kid_id)
+    assert result() == (6, 1, True)
+    page = client.get(f"/parent/must-dos?week={wed}").text
+    assert page.count('class="mdw-excused"') == 2
+    assert "error=" in post("excuse-day", day=wed, kid_id=kid_id)  # nothing left
+
+    # One chore on a past day; the ticked one stays done and can't be excused; no swap in the past
+    page = client.get(f"/parent/must-dos?day={fri}&kid={kid_id}&chore={dust_id}").text
+    assert "Excuse just this day" in page and "Swap just this day" not in page
+    assert "error=" in post("day", action="excuse", day=fri, kid_id=kid_id, chore_id=bed_id)
+    assert "error=" in post("day", action="swap", day=fri, kid_id=kid_id, chore_id=dust_id, new_name="Other")
+    post("day", action="excuse", day=fri, kid_id=kid_id, chore_id=dust_id)
+    assert result() == (6, 0, True)
+
+    # Undo puts it back as missed; a paid week stays as it is
+    for c in (bed_id, dust_id):
+        assert "Put it back" in client.get(f"/parent/must-dos?day={wed}&kid={kid_id}&chore={c}").text
+        assert "msg=" in post("day", action="back", day=wed, kid_id=kid_id, chore_id=c)
+    assert result() == (7, 1, True)
+    client.post(f"/parent/payday/{row_id}/paid")
+    post("day", action="back", day=fri, kid_id=kid_id, chore_id=dust_id)
+    assert result() == (7, 1, True)
+
+    # Today: opens the gate, shown to the kid, sends a saved chore
+    with _db() as db:
+        chore = models.Chore(name="Xmas gate chore", points=5)
+        db.add(chore)
+        db.commit()
+        chore_id = chore.id
+    client.post(f"/kid/{kid_id}/request-chore", data={"chore_id": chore_id})
+    assert "msg=" in post("excuse-day", day=today)  # everyone
+    with _db() as db:
+        assert required.gate_open(db, kid_id) and not required.waiting_chores(db, kid_id)
+        db.expire_all()
+        assert db.execute(select(models.ChoreCompletion.status).where(
+            models.ChoreCompletion.kid_id == kid_id)).scalar_one() == models.STATUS_PENDING
+    assert "Excused today: Xmas bed, Xmas dust" in client.get(f"/kid/{kid_id}").text
+    assert "🎟️ Excused: Xmas bed" in client.get("/parent/must-dos").text
+
+    for day in ("nope", last - timedelta(days=1), monday + timedelta(days=14)):
+        assert "error=" in post("excuse-day", day=day)
+        assert 'id="change"' not in client.get(f"/parent/must-dos?excuse_day={day}").text
 
 
 def test_blank_description_saves(client):

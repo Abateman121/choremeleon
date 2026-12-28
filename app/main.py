@@ -753,6 +753,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
         badges=badges,
         must_dos=required.todays_list(db, kid.id),
         waiting_chores=required.waiting_chores(db, kid.id),
+        excused_today=required.excused(db, kid.id),
         payday_status=payday.kid_progress(db, kid),
         lifetime_earned=achievements.compute_lifetime_earned(completions),
         this_week=this_week,

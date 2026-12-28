@@ -43,7 +43,7 @@ def since(db: Session) -> date:
 
 
 def day_changes(db: Session, first: date, last: date) -> dict[tuple[int, date], str]:
-    """One-day must-do changes: (must-do id, day) -> "add" / "skip"."""
+    """One-day must-do changes: (must-do id, day) -> "add" / "skip" / "excuse"."""
     D = models.RequiredDayChange
     return {(c, d): a for c, d, a in db.execute(
         select(D.required_chore_id, D.day, D.action).where(D.day.between(first, last)))}
@@ -134,6 +134,21 @@ def settle(db: Session) -> list[models.PaydayWeek]:
             new.extend(r for _, r in rows)
         week += timedelta(days=7)
     return new
+
+
+def rejudge(db: Session, kid_id: int, day: date) -> models.PaydayWeek | None:
+    """Work out an already settled week again after a day in it was excused (or that was
+    undone). Returns the row if earned / missed flipped. Paid weeks stay as they are.
+    Caller commits."""
+    P = models.PaydayWeek
+    row = db.execute(select(P).where(P.kid_id == kid_id, P.week == achievements.start_of_week(day))).scalars().first()
+    if row is None or row.paid_at:
+        return None
+    before = row.earned
+    status = week_status(db, kid_id, row.week)
+    row.days, row.missed, row.earned = status["days"], status["missed"], status["earned"]
+    db.flush()
+    return row if row.earned != before else None
 
 
 def _alert(db: Session, week: date, rows: list[tuple[models.Kid, models.PaydayWeek]]) -> None:

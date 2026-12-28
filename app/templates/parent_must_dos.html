@@ -37,8 +37,10 @@
           {% endfor %}
         </div>
       {% endif %}
+      {% if excused_today[k.id] %}<p class="muted small">🎟️ Excused: {{ excused_today[k.id]|map(attribute='name')|join(', ') }}</p>{% endif %}
     </div>
   {% endfor %}
+  <a class="btn btn-small btn-ghost" href="/parent/must-dos?excuse_day={{ today_date.isoformat() }}#change">🎟️ Excuse today</a>
 </section>
 
 <section class="card" id="week">
@@ -51,22 +53,39 @@
       {% if cal_next %}<a class="btn btn-small btn-ghost" href="/parent/must-dos?week={{ cal_next.isoformat() }}#week">Next →</a>{% endif %}
     </span>
   </div>
+  {% if day_panel %}
+  <div class="day-change" id="change">
+    <h3>Excuse {{ day_panel.day.strftime('%A, %b %-d') }}</h3>
+    {% if day_panel.rows %}
+      <p class="muted small">For days when life gets in the way. Everything not ticked is excused: it doesn't count as missed and doesn't hold back points or Payday.</p>
+      {% for k, items in day_panel.rows %}
+      <form method="post" action="/parent/must-dos/excuse-day"><input type="hidden" name="day" value="{{ day_panel.day.isoformat() }}"><input type="hidden" name="kid_id" value="{{ k.id }}">
+        <button type="submit" class="btn">Excuse {{ k.avatar_emoji }} {{ k.name }}</button> <span class="muted small">{{ items|map(attribute='name')|join(', ') }}</span></form>
+      {% endfor %}
+      {% if day_panel.rows|length > 1 %}
+      <form method="post" action="/parent/must-dos/excuse-day"><input type="hidden" name="day" value="{{ day_panel.day.isoformat() }}"><button type="submit" class="btn btn-primary">Excuse everyone</button></form>
+      {% endif %}
+    {% else %}<p>Nothing left to excuse that day.</p>{% endif %}
+    <a class="btn btn-small btn-ghost" href="/parent/must-dos?week={{ day_panel.day.isoformat() }}#week">Cancel</a>
+  </div>
+  {% endif %}
   {% if panel %}
   {% set p = panel %}
   {% macro day_fields(action) %}<input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="day" value="{{ p.day.isoformat() }}"><input type="hidden" name="kid_id" value="{{ p.kid.id }}"><input type="hidden" name="chore_id" value="{{ p.chore.id if p.chore else 0 }}">{% endmacro %}
   <div class="day-change" id="change">
     <h3>{{ p.day.strftime('%A, %b %-d') }} · {{ p.kid.avatar_emoji }} {{ p.kid.name }}</h3>
     {% if p.chore and not p.on %}
-      <p>{{ p.chore.emoji }} {{ p.chore.name }} is off the list this day.</p>
+      <p>{{ p.chore.emoji }} {{ p.chore.name }} is {{ 'excused' if p.excused else 'off the list' }} this day.</p>
       <form method="post" action="/parent/must-dos/day">{{ day_fields('back') }}<button type="submit" class="btn btn-primary">Put it back</button></form>
     {% else %}
       {% if p.chore %}
       <p>{{ p.chore.emoji }} <strong>{{ p.chore.name }}</strong></p>
-      <form method="post" action="/parent/must-dos/day">{{ day_fields('skip') }}<button type="submit" class="btn btn-primary">Skip just this day</button></form>
-      <p class="muted small">or swap it for something else:</p>
+      <form method="post" action="/parent/must-dos/day">{{ day_fields('excuse') }}<button type="submit" class="btn btn-primary">🎟️ Excuse just this day</button></form>
+      {% if p.can_change %}<p class="muted small">or swap it for something else:</p>{% endif %}
       {% else %}
       <p>Add a must-do for just this day:</p>
       {% endif %}
+      {% if p.can_change %}
       <form method="post" action="/parent/must-dos/day" class="stack-form">
         {{ day_fields('swap' if p.chore else 'add') }}
         {% if p.others %}
@@ -78,6 +97,7 @@
           <input type="text" name="new_name" id="dc-new" maxlength="128" placeholder="e.g. Clean the garage"></div></div>
         <div class="row-actions"><button type="submit" class="btn btn-primary">{{ 'Swap' if p.chore else 'Add' }} just this day</button></div>
       </form>
+      {% endif %}
     {% endif %}
     <a class="btn btn-small btn-ghost" href="/parent/must-dos?week={{ p.day.isoformat() }}#week">Cancel</a>
   </div>
@@ -85,7 +105,7 @@
   {% if calendar[0].kids %}
   <div class="must-do-week" style="--rows: {{ calendar[0].kids|length }}">
     {% for d in calendar %}
-      <h3 class="mdw-day{{ ' mdw-today' if d.is_today }}">{{ d.name }} <span>{{ d.date.strftime('%b %-d') }}</span></h3>
+      <h3 class="mdw-day{{ ' mdw-today' if d.is_today }}">{{ d.name }} <span>{{ d.date.strftime('%b %-d') }}</span>{% if d.can_excuse and d.has_open %}<a class="mdw-excuse" href="/parent/must-dos?excuse_day={{ d.date.isoformat() }}#change" aria-label="Excuse all of {{ d.date.strftime('%A, %b %-d') }}">Excuse</a>{% endif %}</h3>
       {% for r in d.kids %}
         <div class="mdw-cell{{ ' mdw-today' if d.is_today }}{{ ' mdw-all-done' if r['items'] and r.done == r['items']|length }}">
           <div class="mdw-kid">{{ r.kid.avatar_emoji }} {{ r.kid.name }}{% if r['items'] %} <span>{{ r.done }}/{{ r['items']|length }}</span>{% endif %}</div>
@@ -93,11 +113,11 @@
           <ul>
             {% for c, state in r['items'] %}
               <li class="mdw-{{ state }}" title="{{ c.name }}"><span class="mdw-mark" role="img" aria-label="{{ {'done': 'done', 'missed': 'missed', 'left': 'still to do today', 'later': 'coming up'}[state] }}">{{ {'done': '✅', 'missed': '❌', 'left': '⬜', 'later': '○'}[state] }}</span>
-                {% if d.can_change and state != 'done' %}<a class="mdw-name" href="/parent/must-dos?day={{ d.date.isoformat() }}&amp;kid={{ r.kid.id }}&amp;chore={{ c.id }}#change">{{ c.emoji }} {{ c.name }}</a>{% else %}<span class="mdw-name">{{ c.emoji }} {{ c.name }}</span>{% endif %}
+                {% if d.can_excuse and state != 'done' %}<a class="mdw-name" href="/parent/must-dos?day={{ d.date.isoformat() }}&amp;kid={{ r.kid.id }}&amp;chore={{ c.id }}#change">{{ c.emoji }} {{ c.name }}</a>{% else %}<span class="mdw-name">{{ c.emoji }} {{ c.name }}</span>{% endif %}
                 {% if c.id in r.added %}<span class="mdw-once" role="img" aria-label="just this day" title="Just this day">1×</span>{% endif %}</li>
             {% endfor %}
           </ul>
-          {% elif not r.skipped %}<span class="muted small">none</span>{% endif %}
+          {% elif not r.skipped and not r.excused %}<span class="muted small">none</span>{% endif %}
           {% if r.skipped %}
           <ul class="mdw-skips">
             {% for c in r.skipped %}
@@ -106,12 +126,20 @@
             {% endfor %}
           </ul>
           {% endif %}
+          {% if r.excused %}
+          <ul class="mdw-skips">
+            {% for c in r.excused %}
+              <li class="mdw-excused" title="{{ c.name }}"><span class="mdw-mark" role="img" aria-label="excused">🎟️</span>
+                {% if d.can_excuse %}<a class="mdw-name" href="/parent/must-dos?day={{ d.date.isoformat() }}&amp;kid={{ r.kid.id }}&amp;chore={{ c.id }}#change">{{ c.emoji }} {{ c.name }}</a>{% else %}<span class="mdw-name">{{ c.emoji }} {{ c.name }}</span>{% endif %}</li>
+            {% endfor %}
+          </ul>
+          {% endif %}
           {% if d.can_change %}<a class="mdw-add" href="/parent/must-dos?day={{ d.date.isoformat() }}&amp;kid={{ r.kid.id }}#change" aria-label="Add a must-do for {{ r.kid.name }} on {{ d.date.strftime('%A') }} only">+ Add</a>{% endif %}
         </div>
       {% endfor %}
     {% endfor %}
   </div>
-  <p class="muted small">✅ done · ❌ missed · ⬜ still to do today · ○ coming up · ➖ skipped · 1× just that day.<br>Tap a chore to skip or swap it for one day, or use + Add. The weekly schedule stays the same. Past weeks use the schedule as it is now.</p>
+  <p class="muted small">✅ done · ❌ missed · ⬜ still to do today · ○ coming up · 🎟️ excused · ➖ swapped out · 1× just that day.<br>Tap a chore to excuse or swap it for one day, use Excuse under a date for the whole day, or + Add. Excusing also works for days that are over, back to last week. The weekly schedule stays the same. Past weeks use the schedule as it is now.</p>
   {% else %}
     <p class="muted">No must-dos yet.</p>
   {% endif %}

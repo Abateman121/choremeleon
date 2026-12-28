@@ -8,7 +8,8 @@ quiz points are held. When the last must-do is ticked that same day, saved
 chores go to the parent for approval (see release_waiting) and held quiz
 points are paid (see reading.release_held_points). Days without must-dos have
 no gate, and parent awards are never blocked. A parent can change the list for
-a single day (RequiredDayChange) without touching the weekly schedule.
+a single day (RequiredDayChange) without touching the weekly schedule, and
+excuse must-dos when life gets in the way (also for days that are over).
 
 Kid routes live on `router`; parent routes on `parent_router`, which main.py
 includes behind the parent gate.
@@ -76,6 +77,17 @@ def todays_list(db: Session, kid_id: int, day: date | None = None) -> list[tuple
         )
     ).scalars())
     return [(c, c.id in ticked) for c in chores]
+
+
+def excused(db: Session, kid_id: int, day: date | None = None) -> list[models.RequiredChore]:
+    """Must-dos a parent excused for the kid on `day`."""
+    day = day or today()
+    D = models.RequiredDayChange
+    return list(db.execute(
+        select(models.RequiredChore).join(D, D.required_chore_id == models.RequiredChore.id)
+        .where(models.RequiredChore.kid_id == kid_id, D.day == day, D.action == models.DAY_EXCUSE)
+        .order_by(models.RequiredChore.sort_order, models.RequiredChore.id)
+    ).scalars())
 
 
 def still_to_do(db: Session, kid_id: int) -> list[models.RequiredChore]:
@@ -146,8 +158,9 @@ def week_from_query(value: str) -> date:
 def week_calendar(db: Session, kids: list[models.Kid], week: date) -> list[dict]:
     """Mon-Sun of the week starting `week`, for the parent calendar.
 
-    Each day: {date, name, is_today, can_change, kids: [{kid, items: [(must-do, state)], done,
-    added: {ids on the list just this day}, skipped: [must-dos off the list just this day]}]} with
+    Each day: {date, name, is_today, can_change, can_excuse, kids: [{kid, items: [(must-do, state)],
+    done, added: {ids on the list just this day}, skipped: [must-dos off the list just this day],
+    excused: [must-dos excused that day]}]} with
     state done / missed (day is over) / left (today) / later. Uses today's schedule, and
     like Payday a must-do counts from the day it was created; ticked ones always show.
     """
@@ -168,7 +181,7 @@ def week_calendar(db: Session, kids: list[models.Kid], week: date) -> list[dict]
         for kid in kids:
             if kid.id not in with_chores:
                 continue
-            items, added, skipped = [], set(), []
+            items, added, skipped, forgiven = [], set(), [], []
             for c in chores:
                 if c.kid_id != kid.id:
                     continue
@@ -179,19 +192,42 @@ def week_calendar(db: Session, kids: list[models.Kid], week: date) -> list[dict]
                     items.append((c, "done"))
                 elif change == models.DAY_SKIP:
                     skipped.append(c)
+                elif change == models.DAY_EXCUSE:
+                    forgiven.append(c)
                 elif c.due_on(day, change) and achievements.to_local_date(c.created_at) <= day:
                     items.append((c, "missed" if day < now else "left" if day == now else "later"))
             rows.append({"kid": kid, "items": items, "done": sum(1 for _, s in items if s == "done"),
-                         "added": added, "skipped": skipped})
+                         "added": added, "skipped": skipped, "excused": forgiven})
         out.append({"date": day, "name": WEEKDAYS[day.weekday()], "is_today": day == now,
-                    "can_change": can_change(day), "kids": rows})
+                    "can_change": can_change(day), "can_excuse": can_excuse(day),
+                    "has_open": any(s != "done" for r in rows for _, s in r["items"]), "kids": rows})
     return out
 
 
 def can_change(day: date) -> bool:
-    """One-day changes are for today up to the end of next week. Past days stay as they
-    were, so a Payday that's already worked out can't change."""
+    """Swapping and adding is for today up to the end of next week."""
     return today() <= day <= achievements.start_of_week(today()) + timedelta(days=13)
+
+
+def can_excuse(day: date) -> bool:
+    """Excusing also works afterwards, back to the Monday of last week."""
+    monday = achievements.start_of_week(today())
+    return monday - timedelta(days=7) <= day <= monday + timedelta(days=13)
+
+
+def open_items(db: Session, kid_id: int, day: date) -> list[models.RequiredChore]:
+    """Must-dos on the kid's list that day that aren't ticked: what "excuse the day" covers.
+    Like Payday, a must-do counts from the day it was created."""
+    return [c for c, done in todays_list(db, kid_id, day)
+            if not done and achievements.to_local_date(c.created_at) <= day]
+
+
+def excuse(db: Session, chore: models.RequiredChore, day: date) -> None:
+    """Forgive a must-do that day. Caller commits."""
+    D = models.RequiredDayChange
+    db.execute(delete(D).where(D.required_chore_id == chore.id, D.day == day))
+    db.add(D(required_chore_id=chore.id, day=day, action=models.DAY_EXCUSE))
+    db.flush()
 
 
 def set_on_day(db: Session, chore: models.RequiredChore, day: date, on: bool) -> None:
@@ -211,6 +247,18 @@ def set_on_day(db: Session, chore: models.RequiredChore, day: date, on: bool) ->
             db.flush()
 
 
+def _excuse_panel(db: Session, day: str, kids: list[models.Kid]) -> dict | None:
+    """What the "excuse a whole day" panel shows, None if the link is invalid or out of date."""
+    try:
+        when = date.fromisoformat(day)
+    except ValueError:
+        return None
+    if not can_excuse(when):
+        return None
+    rows = [(k, items) for k in kids if (items := open_items(db, k.id, when))]
+    return {"day": when, "rows": rows}
+
+
 def _change_panel(db: Session, day: str, kid_id: int, chore_id: int) -> dict | None:
     """What the "change one day" panel shows, None if the link is invalid or out of date."""
     try:
@@ -218,17 +266,20 @@ def _change_panel(db: Session, day: str, kid_id: int, chore_id: int) -> dict | N
     except ValueError:
         return None
     kid = db.get(models.Kid, kid_id)
-    if kid is None or not can_change(when):
+    if kid is None or not (can_change(when) or chore_id and can_excuse(when)):
         return None
     on_list = dict(todays_list(db, kid_id, when))
     chore = db.get(models.RequiredChore, chore_id) if chore_id else None
     if chore_id and (chore is None or chore.kid_id != kid_id or on_list.get(chore)):
         return None
+    is_excused = chore is not None and chore in excused(db, kid_id, when)
+    if not can_change(when) and not is_excused and chore not in open_items(db, kid_id, when):
+        return None
     others = db.execute(
         select(models.RequiredChore).where(models.RequiredChore.kid_id == kid_id)
         .order_by(models.RequiredChore.name, models.RequiredChore.id)
     ).scalars().all()
-    return {"day": when, "kid": kid, "chore": chore, "on": chore in on_list,
+    return {"day": when, "kid": kid, "chore": chore, "on": chore in on_list, "excused": is_excused, "can_change": can_change(when),
             "others": [c for c in others if c not in on_list and c is not chore]}
 
 
@@ -347,7 +398,8 @@ def _days_from_form(days: list[str]) -> str:
 
 @parent_router.get("/parent/must-dos", response_class=HTMLResponse)
 def parent_must_dos(
-    request: Request, week: str = "", day: str = "", kid: int = 0, chore: int = 0, db: Session = Depends(get_db)
+    request: Request, week: str = "", day: str = "", kid: int = 0, chore: int = 0, excuse_day: str = "",
+    db: Session = Depends(get_db)
 ) -> HTMLResponse:
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
     chores = db.execute(
@@ -356,14 +408,16 @@ def parent_must_dos(
     ).scalars().all()
     today_status = {k.id: todays_list(db, k.id) for k in kids}
     panel = _change_panel(db, day, kid, chore) if day else None
-    cal_week = week_from_query(day if panel else week)
+    day_panel = _excuse_panel(db, excuse_day, kids) if excuse_day and not panel else None
+    cal_week = week_from_query(day if panel else excuse_day if day_panel else week)
     this_week = achievements.start_of_week(today())
     payday_now = {k.id: payday.kid_progress(db, k) for k in kids}
     return render(
         request, "parent_must_dos.html",
         kids=kids, chores=chores, today_status=today_status, weekdays=WEEKDAYS,
         today_name=WEEKDAYS[today().weekday()],
-        panel=panel, calendar=week_calendar(db, kids, cal_week), cal_week=cal_week, cal_is_current=cal_week == this_week,
+        excused_today={k.id: excused(db, k.id) for k in kids}, today_date=today(),
+        day_panel=day_panel, panel=panel, calendar=week_calendar(db, kids, cal_week), cal_week=cal_week, cal_is_current=cal_week == this_week,
         cal_prev=cal_week - timedelta(days=7) if cal_week > date(2000, 1, 3) else None,
         cal_next=cal_week + timedelta(days=7) if cal_week <= this_week else None,
         payday_now=payday_now, payday_history=payday.history(db), payday_allowed=payday.ALLOWED_MISSES,
@@ -403,16 +457,20 @@ def parent_must_dos_day(
     new_emoji: Annotated[str, Form()] = "✅",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
-    """Change one kid's must-dos for one day: skip, back (undo a skip), swap or add."""
+    """Change one kid's must-dos for one day: excuse, back (undo that), swap or add.
+    Excusing also works for past days."""
     kid = db.get(models.Kid, kid_id)
     try:
         when = date.fromisoformat(day)
     except ValueError:
         when = None
-    if kid is None or when is None or action not in ("skip", "back", "swap", "add"):
+    if kid is None or when is None or action not in ("excuse", "back", "swap", "add"):
         return redirect("/parent/must-dos", error="That change didn't work. Try again from the calendar.")
     back = f"/parent/must-dos?week={when.isoformat()}"
-    if not can_change(when):
+    if action in ("excuse", "back"):
+        if not can_excuse(when):
+            return redirect("/parent/must-dos", error="You can only excuse days from last week up to the end of next week.")
+    elif not can_change(when):
         return redirect("/parent/must-dos", error="You can only change today up to the end of next week.")
     on_list = dict(todays_list(db, kid.id, when))
     old = new = None
@@ -424,6 +482,8 @@ def parent_must_dos_day(
             return redirect(back, error=f"'{old.name}' is already ticked that day. Untick it first.")
         if (old in on_list) == (action == "back"):
             return redirect(back, error=f"'{old.name}' was already changed for that day.")
+        if action == "back" and not can_change(when) and old not in excused(db, kid.id, when):
+            return redirect(back, error="Only an excused must-do can be put back on a day that's over.")
     if action in ("swap", "add"):
         name = " ".join(new_name.split())[:128]
         if name:
@@ -447,12 +507,15 @@ def parent_must_dos_day(
     old_name, new_name = old.name if old else "", new.name if new else ""
     if new is not None:
         set_on_day(db, new, when, True)
-    if old is not None:
+    if action == "excuse":
+        excuse(db, old, when)
+    elif old is not None:
         set_on_day(db, old, when, action == "back")
+    flipped = payday.rejudge(db, kid.id, when)
     db.commit()
     label = "today" if when == today() else f"{when:%a %b %-d}"
     msg = {
-        "skip": f"'{old_name}' is off {kid.name}'s list for {label} only.",
+        "excuse": f"'{old_name}' is excused for {kid.name} {label}. It doesn't count as missed.",
         "back": f"'{old_name}' is back on {kid.name}'s list for {label}.",
         "swap": f"{kid.name} has '{new_name}' instead of '{old_name}' for {label} only.",
         "add": f"'{new_name}' is on {kid.name}'s list for {label} only.",
@@ -461,7 +524,51 @@ def parent_must_dos_day(
         # Taking the last one off finishes the day, like ticking it
         done = _after_ticks(db, kid, background, request)
         msg += f" {done}" if done else ""
-    return redirect(back, msg=msg)
+    return redirect(back, msg=msg + _payday_note(kid, flipped))
+
+
+def _payday_note(kid: models.Kid, flipped: models.PaydayWeek | None) -> str:
+    if flipped is None:
+        return ""
+    result = "earned" if flipped.earned else "missed"
+    return f" {kid.name}'s Payday for the week of {flipped.week:%b %-d} now counts as {result}."
+
+
+@parent_router.post("/parent/must-dos/excuse-day")
+def parent_must_dos_excuse_day(
+    request: Request,
+    background: BackgroundTasks,
+    day: Annotated[str, Form()],
+    kid_id: Annotated[int, Form()] = 0,
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Excuse every must-do that isn't ticked that day, for one kid or (kid_id 0) all kids."""
+    try:
+        when = date.fromisoformat(day)
+    except ValueError:
+        when = None
+    if when is None or not can_excuse(when):
+        return redirect("/parent/must-dos", error="You can only excuse days from last week up to the end of next week.")
+    query = select(models.Kid).order_by(models.Kid.name)
+    kids = db.execute(query.where(models.Kid.id == kid_id) if kid_id else query).scalars().all()
+    names, notes, opened = [], "", []
+    for kid in kids:
+        items = open_items(db, kid.id, when)
+        if not items:
+            continue
+        for chore in items:
+            excuse(db, chore, when)
+        names.append(kid.name)
+        notes += _payday_note(kid, payday.rejudge(db, kid.id, when))
+        opened.append(kid)
+    db.commit()
+    back = f"/parent/must-dos?week={when.isoformat()}"
+    if not names:
+        return redirect(back, error="Nothing to excuse that day.")
+    if when == today():
+        for kid in opened:
+            _after_ticks(db, kid, background, request)
+    return redirect(back, msg=f"{when:%a %b %-d} is excused for {' and '.join(names)}.{notes}")
 
 
 @parent_router.post("/parent/must-dos/{chore_id}/edit")
