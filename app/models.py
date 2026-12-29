@@ -573,6 +573,8 @@ class RequiredChore(Base):
     # Taking turns (v0.29.0): due every `turn_every` days counted from `turn_start`, on top of the weekdays.
     turn_every: Mapped[int | None] = mapped_column(Integer)
     turn_start: Mapped[date | None] = mapped_column(Date)
+    # v0.30.0: False = on the list and counts for Payday, but never holds back points (e.g. dinner at 5 pm)
+    holds_points: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)

@@ -538,7 +538,7 @@ def reading_attempt(attempt_id: int, request: Request, db: Session = Depends(get
             flag_reasons=models.FLAG_REASONS,
             full_points=quiz_points(attempt.quiz.book, attempt.kid),
             cap=quiz_cap_status(db, attempt.kid),
-            must_dos=required.still_to_do(db, attempt.kid_id) if attempt.points_held else [],
+            must_dos=required.blocking(db, attempt.kid_id) if attempt.points_held else [],
             pass_pct=PASS_PCT,
             fmt_seconds=fmt_seconds,
         )
@@ -822,6 +822,51 @@ def parent_reading_flag(flag_id: int, request: Request, db: Session = Depends(ge
     )
 
 
+# Points for every quiz mistake a kid finds (a flagged question the parent corrects),
+# on top of the Eagle Eye / Proofreader / Editor-in-Chief badges. Logged like
+# "Add points": they count toward the week and points badges, not as a chore.
+CATCH_POINTS = 2
+
+
+def parent_points_chore(db: Session) -> models.Chore:
+    """The hidden system chore that points added by a parent are logged against."""
+    chore = db.execute(
+        select(models.Chore).where(
+            models.Chore.is_system.is_(True), models.Chore.name == achievements.PARENT_POINTS_CHORE
+        )
+    ).scalars().first()
+    if chore is None:
+        chore = models.Chore(
+            name=achievements.PARENT_POINTS_CHORE, description="Points added by a parent (logged by the app).",
+            points=0, is_active=False, is_system=True,
+        )
+        db.add(chore)
+        db.flush()
+    return chore
+
+
+def pay_catches(db: Session, question: models.QuizQuestion) -> list[str]:
+    """+CATCH_POINTS for each kid with an open flag on `question` (call before closing the flags)."""
+    kid_ids = sorted(set(db.execute(
+        select(models.QuizFlag.kid_id).where(
+            models.QuizFlag.question_id == question.id, models.QuizFlag.status == models.FLAG_OPEN
+        )
+    ).scalars()))
+    book = question.quiz.book.title if question.quiz and question.quiz.book else "a book"
+    chore = parent_points_chore(db) if kid_ids else None
+    paid = []
+    for kid_id in kid_ids:
+        kid = db.get(models.Kid, kid_id)
+        if kid is None:
+            continue
+        db.add(models.ChoreCompletion(
+            kid_id=kid_id, chore_id=chore.id, points_earned=CATCH_POINTS, base_points=CATCH_POINTS,
+            completed_at=_utcnow(), note=f"Found a mistake in a reading quiz: {book}"[:256], status=models.STATUS_APPROVED,
+        ))
+        paid.append(kid.name)
+    return paid
+
+
 def _close_flags(db: Session, question_id: int, status: str) -> int:
     open_flags = db.execute(
         select(models.QuizFlag).where(
@@ -891,9 +936,12 @@ def parent_reading_flag_correct(
     question.options_json = json.dumps(cleaned)
     question.answer = cleaned[correct]
     attempts, paid = regrade_question(db, question, old_options)
+    finders = pay_catches(db, question)
     _close_flags(db, question.id, models.FLAG_CORRECTED)
     db.commit()
     extra = f" {paid} extra points paid." if paid else ""
+    if finders:
+        extra += f" +{CATCH_POINTS} points to {', '.join(finders)} for finding the mistake."
     return redirect("/parent/reading", msg=f"Question fixed; {attempts} quiz attempt(s) re-scored.{extra}")
 
 

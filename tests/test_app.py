@@ -429,6 +429,7 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
     r = client.post(f"/parent/reading/flag/{flag_id}/correct",
                     data={"prompt": "Q4 fixed?", "options": ["A!", "B", "C", "D"], "correct": 2}, follow_redirects=False)
     assert "re-scored" in r.headers["location"]
+    assert "for+finding+the+mistake" in r.headers["location"]
     with _db() as db:
         q4 = db.get(models.QuizQuestion, qids[3])
         assert q4.prompt == "Q4 fixed?" and q4.answer == "C" and q4.options[0] == "A!"
@@ -449,6 +450,10 @@ def test_reading_points_flags_and_corrections(client, monkeypatch):
             return list(db.execute(select(models.KidBadge.kid_id).where(models.KidBadge.badge_key == "eagle_eye")).scalars())
 
     assert eagle_eyes() == [sam_id] == eagle_eyes()
+    with _db() as db:  # +2 points for the catch, logged like "Add points"
+        catch = db.execute(select(models.ChoreCompletion).where(
+            models.ChoreCompletion.kid_id == sam_id, models.ChoreCompletion.note.like("Found a mistake%"))).scalar_one()
+        assert catch.points_earned == 2 and catch.chore.name == "Points from a parent"
 
     # Approving a flag just closes it
     a3, _ = _take(other, book_id, [0] * 5)
@@ -1667,3 +1672,36 @@ def test_oidc_sign_in_and_internet_gate(client, monkeypatch):
     with TestClient(app, client=("8.8.8.8", 50000)) as away:
         assert away.get("/", follow_redirects=False).status_code == 200
     assert oidc.role_for({"groups": "CM parents"}, oidc.Config(True, "i", "c", "s", "b", "groups", "CM parents", "", False, False)) == "parent"
+
+
+def test_must_do_that_does_not_hold_points(client):
+    from sqlalchemy import delete
+
+    from app import required
+
+    with _db() as db:
+        kid = models.Kid(name="Dinner Kid"); chore = models.Chore(name="Dinner test chore", points=5)
+        db.add_all([kid, chore]); db.commit(); kid_id, chore_id = kid.id, chore.id
+    client.post("/parent/must-dos/add", data={"name": "Feed the dog dinner", "kid_ids": [kid_id], "days": list("0123456"), "free": "on"})
+    client.post("/parent/must-dos/add", data={"name": "Floss teeth", "kid_ids": [kid_id], "days": list("0123456")})
+    with _db() as db:
+        dinner = db.execute(select(models.RequiredChore).where(models.RequiredChore.name == "Feed the dog dinner")).scalar_one()
+        teeth = db.execute(select(models.RequiredChore).where(models.RequiredChore.name == "Floss teeth")).scalar_one()
+        assert not dinner.holds_points and teeth.holds_points
+        assert [c.name for c in required.blocking(db, kid_id)] == ["Floss teeth"] and not required.gate_open(db, kid_id)
+        required.tick(db, teeth); db.commit()
+        assert required.gate_open(db, kid_id)  # dinner is still to do, but doesn't hold points
+        assert [c.name for c in required.still_to_do(db, kid_id)] == ["Feed the dog dinner"]
+        dinner_id, teeth_id = dinner.id, teeth.id
+        db.execute(delete(models.RequiredCheck).where(models.RequiredCheck.required_chore_id == teeth_id))
+        waiting = models.ChoreCompletion(kid_id=kid_id, chore_id=chore_id, points_earned=5, base_points=5,
+                                         status=models.STATUS_WAITING, completed_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc))
+        db.add(waiting); db.commit(); waiting_id = waiting.id
+    assert "doesn&#39;t hold points" in client.get("/parent/must-dos").text or "doesn't hold points" in client.get("/parent/must-dos").text
+    # switching "Floss teeth" off too releases the chore that was waiting for it
+    r = client.post(f"/parent/must-dos/{teeth_id}/edit", data={"name": "Floss teeth", "days": list("0123456"), "is_active": "on", "free": "on"},
+                    follow_redirects=False)
+    assert "Released+for+Dinner+Kid" in r.headers["location"]
+    with _db() as db:
+        assert db.get(models.ChoreCompletion, waiting_id).status == models.STATUS_PENDING
+        assert not db.get(models.RequiredChore, teeth_id).holds_points

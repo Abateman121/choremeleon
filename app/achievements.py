@@ -220,6 +220,10 @@ BADGES: list[dict] = [
     {"key": "on_a_roll", "name": "On a Roll", "emoji": "🎳", "points": 10, "description": "Pass 5 books in a row on the first try."},
     {"key": "eagle_eye", "name": "Eagle Eye", "emoji": "🔎", "points": 5,
      "description": "Find a real mistake in a reading quiz: flag a question and a parent fixes it."},
+    {"key": "proofreader", "name": "Proofreader", "emoji": "📝", "points": 10,
+     "description": "Find 5 real mistakes in reading quizzes (flagged questions a parent fixed)."},
+    {"key": "editor_in_chief", "name": "Editor-in-Chief", "emoji": "🖋️", "points": 20,
+     "description": "Find 10 real mistakes in reading quizzes (flagged questions a parent fixed)."},
     # Other
     {"key": "big_spender", "name": "Big Spender", "emoji": "🎁", "points": 2, "description": "Redeem your first reward."},
     # Earned again for every riddle; the reward is the multiplied chore (app/riddles.py)
@@ -240,6 +244,7 @@ _CHORE_BADGES = [("first_steps", 1), ("helper", 10), ("hard_worker", 25), ("work
 _STREAK_BADGES = [("warming_up", 3), ("week_warrior", 7), ("unstoppable", 14), ("iron_will", 30)]
 _DAY_BADGES = [("busy_bee", 5), ("chore_champion", 10)]
 _WEEK_BADGES = [("hot_week", 100), ("whirlwind", 200)]
+_CATCH_BADGES = [("eagle_eye", 1), ("proofreader", 5), ("editor_in_chief", 10)]  # quiz mistakes found (corrected flags)
 _BOOK_BADGES = [("book_stack", 5), ("brainiac", 10), ("wise_owl", 25), ("library_legend", 50), ("bookasaurus", 100)]
 _FIRST_TRY_BADGES = [("bullseye", 1), ("hat_trick", 3), ("mastermind", 10)]
 _BIG_BOOK = 15  # AR points
@@ -395,9 +400,10 @@ def badge_earn_times(
     if first_reward is not None:
         hit("big_spender", first_reward)
 
-    first_catch = min((_utc(t) for t in catches if _utc(t) >= since), default=None)
-    if first_catch is not None:
-        hit("eagle_eye", first_catch)
+    caught = sorted(_utc(t) for t in catches if _utc(t) >= since)
+    for key, need in _CATCH_BADGES:
+        if len(caught) >= need:
+            hit(key, caught[need - 1])
 
     if progress is not None:
         today = local_today()
@@ -408,6 +414,7 @@ def badge_earn_times(
             (_FIRST_TRY_BADGES, perfect), ([("on_a_roll", 5)], in_a_row),
             ([("double_feature", 2)], len(books_on[("day", today)])),
             ([("page_turner", 3)], len(books_on[("week", week)])),
+            (_CATCH_BADGES, len(caught)),
             ([("series_star", 3)], max((len(b) for g, b in books_on.items() if g[0] == "series"), default=0)),
         ):
             for key, need in steps:

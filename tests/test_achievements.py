@@ -91,7 +91,7 @@ def earned(completions, redemptions=(), quizzes=(), since=SINCE):
 
 
 def test_every_badge_has_a_reward_and_harder_pays_more():
-    assert len(a.BADGES) == 41 and all(b["points"] > 0 for b in a.BADGES if not b.get("repeat"))
+    assert len(a.BADGES) == 43 and all(b["points"] > 0 for b in a.BADGES if not b.get("repeat"))
     for group in (a._POINT_BADGES, a._CHORE_BADGES, a._STREAK_BADGES, a._BOOK_BADGES):
         pts = [a.BADGES_BY_KEY[k]["points"] for k, _ in group]
         assert pts == sorted(pts) and len(set(pts)) == len(pts)
@@ -101,6 +101,17 @@ def test_eagle_eye_needs_a_flag_that_led_to_a_fix():
     assert "eagle_eye" not in earned([chore(1)])
     times = a.badge_earn_times([], [], [], at(3), catches=[at(1), at(6), at(5)])
     assert times["eagle_eye"] == at(5)  # the first one since badges started
+
+
+def test_proofreader_and_editor_in_chief_count_fixed_flags():
+    four = [at(4 + i) for i in range(4)]
+    assert "proofreader" not in a.badge_earn_times([], [], [], at(3), catches=four + [at(1)])  # at(1) is before badges started
+    ten = [at(4 + i) for i in range(10)]
+    progress = {}
+    times = a.badge_earn_times([], [], [], at(3), progress=progress, catches=ten[:7])
+    assert times["eagle_eye"] == at(4) and times["proofreader"] == at(8) and "editor_in_chief" not in times
+    assert progress["proofreader"] == (5, 5) and progress["editor_in_chief"] == (7, 10)
+    assert a.badge_earn_times([], [], [], at(3), catches=ten)["editor_in_chief"] == at(13)
 
 
 def test_big_spender_needs_an_approved_redemption():

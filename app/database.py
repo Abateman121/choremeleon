@@ -127,6 +127,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # must-dos kids take turns on (v0.29.0)
     ("required_chores", "turn_every", "INTEGER"),
     ("required_chores", "turn_start", "DATE"),
+    # must-dos that never hold back points (v0.30.0)
+    ("required_chores", "holds_points", "BOOLEAN NOT NULL DEFAULT 1"),
 ]
 
 _ADDED_INDEXES: list[str] = [

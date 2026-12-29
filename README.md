@@ -53,7 +53,7 @@ designed to be opened on a phone from anywhere on the home Wi-Fi.
 
 ### Engagement
 - **Leaderboard** with medals (gold / silver / bronze) on the home page.
-- **41 badges**, each paying a small reward (harder = more): lifetime
+- **43 badges**, each paying a small reward (harder = more): lifetime
   points, chores done, streaks, busy days and weeks, reading quizzes, finding a
   real mistake in a quiz (a flag that made a parent correct the question), first
   reward. **Champion of the Week** and **Reader of the Week** are earned again

@@ -94,13 +94,18 @@ def still_to_do(db: Session, kid_id: int) -> list[models.RequiredChore]:
     return [c for c, done in todays_list(db, kid_id) if not done]
 
 
+def blocking(db: Session, kid_id: int) -> list[models.RequiredChore]:
+    """Today's unticked must-dos that hold back points (a must-do can be set not to, v0.30.0)."""
+    return [c for c in still_to_do(db, kid_id) if c.holds_points]
+
+
 def gate_open(db: Session, kid_id: int) -> bool:
-    """True when the kid may earn points today (all of today's must-dos ticked)."""
-    return not still_to_do(db, kid_id)
+    """True when the kid may earn points today (every must-do that holds points is ticked)."""
+    return not blocking(db, kid_id)
 
 
 def waiting_message(db: Session, kid: models.Kid, chore_name: str) -> str:
-    left = still_to_do(db, kid.id)
+    left = blocking(db, kid.id)
     names = ", ".join(f"{c.emoji} {c.name}" for c in left)
     return f"⏳ '{chore_name}' is saved. Finish your must-dos today and it goes to your parent. Still to do: {names}"
 
@@ -334,6 +339,9 @@ def _after_ticks(db: Session, kid: models.Kid, background: BackgroundTasks, requ
         background.add_task(notify.alert_new_request, kid_name, what, "chore", base_url(request))
     if sent:
         extra += f" Sent for approval: {', '.join(name for _, name, _ in sent)}."
+    later = still_to_do(db, kid.id)  # must-dos that don't hold points (e.g. dinner)
+    if later:
+        return f"🎉 You can earn points today! Still to do later: {', '.join(f'{c.emoji} {c.name}' for c in later)}.{extra}"
     return f"🎉 All must-dos done! You can earn points today.{extra}"
 
 
@@ -433,6 +441,7 @@ def parent_must_dos_add(
     take_turns: Annotated[str, Form()] = "",
     first_kid: Annotated[int, Form()] = 0,
     turn_start: Annotated[str, Form()] = "",
+    free: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     name = name.strip()[:128]
@@ -451,6 +460,7 @@ def parent_must_dos_add(
         db.add(models.RequiredChore(
             kid_id=kid.id, name=name, emoji=(emoji.strip() or "✅")[:8], days=day_str,
             turn_every=len(kids) if turns else None, turn_start=start + timedelta(days=i) if turns else None,
+            holds_points=free != "on",
         ))
     db.commit()
     who = (" then ".join if turns else ", ".join)(k.name for k in kids)
@@ -602,6 +612,7 @@ def parent_must_dos_edit(
     emoji: Annotated[str, Form()] = "✅",
     is_active: Annotated[str, Form()] = "",
     next_turn: Annotated[str, Form()] = "",
+    free: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     chore = db.get(models.RequiredChore, chore_id)
@@ -619,8 +630,18 @@ def parent_must_dos_edit(
             return redirect("/parent/must-dos", error="Pick the next turn from a week ago up to a month ahead.")
         chore.turn_start = start
     chore.is_active = is_active == "on"
+    was_holding, chore.holds_points = chore.holds_points, free != "on"
     db.commit()
-    return redirect("/parent/must-dos", msg=f"Updated '{chore.name}'.")
+    extra = ""
+    if was_holding and not chore.holds_points and gate_open(db, chore.kid_id):
+        # it was the only thing holding points back: pay held quiz points and send saved chores now
+        from app import reading  # local import: reading imports this module
+        kid = db.get(models.Kid, chore.kid_id)
+        paid = reading.release_held_points(db, kid); db.commit()
+        sent = release_waiting(db, chore.kid_id)
+        if paid or sent:
+            extra = f" Released for {kid.name}: " + ", ".join(x for x in ((f"+{paid} held quiz points" if paid else ""), (f"{len(sent)} saved chore(s) to approve" if sent else "")) if x) + "."
+    return redirect("/parent/must-dos", msg=f"Updated '{chore.name}'.{extra}")
 
 
 @parent_router.post("/parent/must-dos/{chore_id}/delete")

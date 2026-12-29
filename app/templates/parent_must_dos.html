@@ -224,6 +224,7 @@
       </div>
       <p class="muted small">Only with two or more kids ticked. They go in name order from the first one, and the turns keep going across weeks.</p>
     </div>
+    <div class="form-row form-row-checkbox"><label><input type="checkbox" name="free"> Doesn't hold back points (still counts for Payday), e.g. a chore that can only be done in the evening</label></div>
     <button type="submit" class="btn btn-primary">Add must-do</button>
   </form>
 </section>
@@ -237,7 +238,7 @@
         <details>
           <summary class="manage-summary">
             <span class="manage-name">{{ c.emoji }} {{ c.name }}{% if not c.is_active %} <span class="badge-tag">paused</span>{% endif %}</span>
-            <span class="muted small">{{ c.kid.avatar_emoji }} {{ c.kid.name }} · {% if c.days == '0123456' %}every day{% elif not c.days %}one day only{% else %}{% for d in weekdays %}{% if c.applies_on(loop.index0) %}{{ d }} {% endif %}{% endfor %}{% endif %}{% if c.turn_every %} · takes turns, next {{ "today" if c.next_turn(today_date) == today_date else c.next_turn(today_date).strftime("%a %b %-d") }}{% endif %}</span>
+            <span class="muted small">{{ c.kid.avatar_emoji }} {{ c.kid.name }} · {% if c.days == '0123456' %}every day{% elif not c.days %}one day only{% else %}{% for d in weekdays %}{% if c.applies_on(loop.index0) %}{{ d }} {% endif %}{% endfor %}{% endif %}{% if not c.holds_points %} · doesn't hold points{% endif %}{% if c.turn_every %} · takes turns, next {{ "today" if c.next_turn(today_date) == today_date else c.next_turn(today_date).strftime("%a %b %-d") }}{% endif %}</span>
           </summary>
           <form method="post" action="/parent/must-dos/{{ c.id }}/edit" class="stack-form" data-emoji-form data-emoji-target="emoji">
             <div class="form-row"><label>Chore</label><input type="text" name="name" value="{{ c.name }}" required maxlength="128"></div>
@@ -261,8 +262,8 @@
               <p class="muted small">Takes turns: due every {{ c.turn_every }} days. Change the date to move this kid's turns.</p>
             </div>
             {% endif %}
-            <div class="form-row form-row-checkbox"><label><input type="checkbox" name="is_active"
-{% if c.is_active %} checked{% endif %}> Active</label></div>
+            <div class="form-row form-row-checkbox"><label><input type="checkbox" name="free"{% if not c.holds_points %} checked{% endif %}> Doesn't hold back points (still counts for Payday)</label></div>
+            <div class="form-row form-row-checkbox"><label><input type="checkbox" name="is_active"{% if c.is_active %} checked{% endif %}> Active</label></div>
             <div class="row-actions"><button type="submit" class="btn btn-primary">Save</button></div>
           </form>
           <form method="post" action="/parent/must-dos/{{ c.id }}/delete" class="delete-form" data-confirm="Delete the must-do '{{ c.name }}' for {{ c.kid.name }}?">

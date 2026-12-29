@@ -1663,19 +1663,7 @@ def parent_deny_redemption(
 
 
 def _parent_points_chore(db: Session) -> models.Chore:
-    chore = db.execute(
-        select(models.Chore).where(
-            models.Chore.is_system.is_(True), models.Chore.name == achievements.PARENT_POINTS_CHORE
-        )
-    ).scalars().first()
-    if chore is None:
-        chore = models.Chore(
-            name=achievements.PARENT_POINTS_CHORE, description="Points added by a parent (logged by the app).",
-            points=0, is_active=False, is_system=True,
-        )
-        db.add(chore)
-        db.flush()
-    return chore
+    return reading.parent_points_chore(db)
 
 
 @app.post("/parent/points/add", dependencies=[Depends(_require_parent_or_redirect)])
