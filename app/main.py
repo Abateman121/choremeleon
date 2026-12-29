@@ -762,6 +762,7 @@ def kid_detail(kid_id: int, request: Request, db: Session = Depends(get_db)) -> 
         streak=streak,
         badges=badges,
         must_dos=required.todays_list(db, kid.id),
+        must_do_bonus=required.MUSTDO_DAY_POINTS,
         waiting_chores=required.waiting_chores(db, kid.id),
         excused_today=required.excused(db, kid.id),
         payday_status=payday.kid_progress(db, kid),

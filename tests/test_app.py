@@ -1705,3 +1705,36 @@ def test_must_do_that_does_not_hold_points(client):
     with _db() as db:
         assert db.get(models.ChoreCompletion, waiting_id).status == models.STATUS_PENDING
         assert not db.get(models.RequiredChore, teeth_id).holds_points
+
+
+def test_daily_must_do_bonus(client):
+    from app import required
+
+    with _db() as db:
+        kid = models.Kid(name="Bonus Kid"); db.add(kid); db.commit(); kid_id = kid.id
+    client.post("/parent/must-dos/add", data={"name": "Bonus bed", "kid_ids": [kid_id], "days": list("0123456")})
+    client.post("/parent/must-dos/add", data={"name": "Bonus dinner", "kid_ids": [kid_id], "days": list("0123456"), "free": "on"})
+
+    def bonuses():
+        with _db() as db:
+            return [c.points_earned for c in db.execute(select(models.ChoreCompletion).where(
+                models.ChoreCompletion.kid_id == kid_id, models.ChoreCompletion.note.like("All must-dos done%"))).scalars()]
+
+    with _db() as db:
+        bed, dinner = (db.execute(select(models.RequiredChore).where(models.RequiredChore.name == n)).scalar_one().id
+                       for n in ("Bonus bed", "Bonus dinner"))
+    r = client.post(f"/parent/must-dos/{bed}/toggle", follow_redirects=False)
+    assert bonuses() == []  # dinner still to do (it counts, even though it doesn't hold points)
+    r = client.post(f"/parent/must-dos/{dinner}/toggle", follow_redirects=False)
+    assert "%2B15+points+to+Bonus+Kid" in r.headers["location"] and bonuses() == [15]
+    with _db() as db:
+        assert required.sync_day_bonus(db, kid_id) == 0  # paid once per day
+        db.commit()
+    page = client.get(f"/kid/{kid_id}").text
+    assert "+15 points earned today" in page
+    r = client.post(f"/parent/must-dos/{dinner}/toggle", follow_redirects=False)  # untick: bonus taken back
+    assert "taken+back" in r.headers["location"] and bonuses() == []
+    assert "Finish them all today" in client.get(f"/kid/{kid_id}").text
+    with _db() as db:  # counts like "Add points" (weekly score), not as a chore
+        from app import achievements
+        assert achievements._kind(type("C", (), {"chore": required._bonus_chore(db)})()) == "parent"

@@ -31,6 +31,7 @@
 {% endif %}
 <section class="card must-dos {{ 'must-dos-done' if not left else '' }}">
   <h2 class="section-title">✅ Today's must-dos {{ must_dos|selectattr(1)|list|length }}/{{ must_dos|length }}</h2>
+  <p class="small must-do-bonus">{% if not left %}⭐ +{{ must_do_bonus }} points earned today for finishing them all!{% else %}Finish them all today: <strong>+{{ must_do_bonus }} points</strong> ⭐{% endif %}</p>
   {% if left %}
     <p class="muted small">Finish these first. Chores you send and quiz points wait until they're all ticked. Don't leave them for tomorrow, or they're lost!</p>
     <form method="post" action="/kid/{{ kid.id }}/must-do" class="must-do-form">

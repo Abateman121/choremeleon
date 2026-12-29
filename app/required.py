@@ -16,7 +16,7 @@ includes behind the parent gate.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
@@ -102,6 +102,50 @@ def blocking(db: Session, kid_id: int) -> list[models.RequiredChore]:
 def gate_open(db: Session, kid_id: int) -> bool:
     """True when the kid may earn points today (every must-do that holds points is ticked)."""
     return not blocking(db, kid_id)
+
+
+# Daily bonus (v0.31.0): every must-do on a day's list ticked (excused ones are off the
+# list, a fully excused day pays nothing) = +MUSTDO_DAY_POINTS, counted like "Add points".
+# Taken back if the day stops being complete (a must-do unticked or added).
+MUSTDO_DAY_POINTS = 15
+_BONUS_SINCE = "mustdo_bonus_since"
+
+
+def _bonus_chore(db: Session) -> models.Chore:
+    chore = db.execute(select(models.Chore).where(
+        models.Chore.is_system.is_(True), models.Chore.name == achievements.MUSTDO_DAY_CHORE)).scalars().first()
+    if chore is None:
+        chore = models.Chore(name=achievements.MUSTDO_DAY_CHORE, description="Bonus for finishing all of a day's must-dos (logged by the app).",
+                             points=0, is_active=False, is_system=True)
+        db.add(chore); db.flush()
+    return chore
+
+
+def bonus_note(day: date) -> str:
+    return f"All must-dos done: {day.isoformat()}"
+
+
+def sync_day_bonus(db: Session, kid_id: int, day: date | None = None) -> int:
+    """Pay or take back the day's must-do bonus so it matches the list. Returns +points, -points or 0.
+    Caller commits."""
+    day = day or today()
+    since = notify.get_setting(db, _BONUS_SINCE)
+    if not since:
+        since = today().isoformat(); notify.set_setting(db, _BONUS_SINCE, since)
+    if day < date.fromisoformat(since) or day > today():
+        return 0
+    items = todays_list(db, kid_id, day)
+    complete = bool(items) and all(done for _, done in items)
+    C = models.ChoreCompletion; chore = _bonus_chore(db)
+    paid = db.execute(select(C).where(C.kid_id == kid_id, C.chore_id == chore.id, C.note == bonus_note(day))).scalars().first()
+    if complete and paid is None:
+        when = datetime.now(timezone.utc) if day == today() else achievements.day_bounds(day)[1] - timedelta(seconds=1)
+        db.add(C(kid_id=kid_id, chore_id=chore.id, points_earned=MUSTDO_DAY_POINTS, base_points=MUSTDO_DAY_POINTS,
+                 completed_at=when, note=bonus_note(day), status=models.STATUS_APPROVED))
+        db.flush(); return MUSTDO_DAY_POINTS
+    if not complete and paid is not None:
+        db.delete(paid); db.flush(); return -MUSTDO_DAY_POINTS
+    return 0
 
 
 def waiting_message(db: Session, kid: models.Kid, chore_name: str) -> str:
@@ -382,6 +426,8 @@ def kid_tick_must_dos(
         return redirect(back, error="Those must-dos were already ticked.")
     done_msg = _after_ticks(db, kid, background, request)
     left = still_to_do(db, kid.id)
+    bonus = sync_day_bonus(db, kid.id); db.commit()
+    bonus_msg = f" ⭐ +{bonus} points for finishing all your must-dos today!" if bonus > 0 else ""
     if not left:
         # The kid just finished the day (parent ticks never alert)
         done = [f"{c.emoji} {c.name}" for c, _ in todays_list(db, kid.id)]
@@ -391,7 +437,9 @@ def kid_tick_must_dos(
             notify.alert_must_dos_ticked, kid.name, ticked, [f"{c.emoji} {c.name}" for c in left], base_url(request)
         )
     if done_msg:
-        return redirect(back, msg=done_msg)
+        return redirect(back, msg=done_msg + bonus_msg)
+    if not left:
+        return redirect(back, msg=f"🎉 All must-dos done!{bonus_msg}")
     return redirect(back, msg=f"👍 Nice! {len(left)} must-do{'s' if len(left) != 1 else ''} left today.")
 
 
@@ -544,6 +592,7 @@ def parent_must_dos_day(
         excuse(db, old, when)
     elif old is not None:
         set_on_day(db, old, when, action == "back")
+    sync_day_bonus(db, kid.id, when)
     flipped = payday.rejudge(db, kid.id, when)
     db.commit()
     label = "today" if when == today() else f"{when:%a %b %-d}"
@@ -592,6 +641,7 @@ def parent_must_dos_excuse_day(
         for chore in items:
             excuse(db, chore, when)
         names.append(kid.name)
+        sync_day_bonus(db, kid.id, when)
         notes += _payday_note(kid, payday.rejudge(db, kid.id, when))
         opened.append(kid)
     db.commit()
@@ -670,9 +720,13 @@ def parent_must_dos_toggle(
     )).scalars().first()
     if check is not None:
         db.delete(check)
-        db.commit()
-        return redirect("/parent/must-dos", msg=f"Unticked '{chore.name}' for {chore.kid.name}.")
+        db.flush(); taken = sync_day_bonus(db, chore.kid_id); db.commit()
+        extra = f" The {-taken}-point must-do bonus for today was taken back." if taken < 0 else ""
+        return redirect("/parent/must-dos", msg=f"Unticked '{chore.name}' for {chore.kid.name}.{extra}")
     tick(db, chore, by_parent=True)
+    bonus = sync_day_bonus(db, chore.kid_id)
     db.commit()
     msg = _after_ticks(db, chore.kid, background, request) or f"Ticked '{chore.name}' for {chore.kid.name}."
+    if bonus > 0:
+        msg += f" ⭐ +{bonus} points to {chore.kid.name} for finishing all of today's must-dos."
     return redirect("/parent/must-dos", msg=msg)

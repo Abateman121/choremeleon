@@ -173,6 +173,7 @@ BADGE_REWARD_CHORE = "Badge reward"  # hidden system chore the rewards are logge
 PARENT_POINTS_CHORE = "Points from a parent"  # same, for "Add points" on the parent page
 OLD_PARENT_CHORE = "Parent Bonus Points"  # the ordinary chore used for that before v0.23.0
 RIDDLE_BONUS_CHORE = "Riddle bonus"  # same, for the extra points of a solved riddle (app/riddles.py)
+MUSTDO_DAY_CHORE = "Must-dos done"  # same, for the daily bonus when a day's must-dos are all done (app/required.py)
 
 BADGES: list[dict] = [
     # Lifetime points (chores + reading quizzes)
@@ -273,7 +274,7 @@ def _kind(c) -> str:
     if chore is None or not getattr(chore, "is_system", False):
         return "chore"
     return {
-        BADGE_REWARD_CHORE: "reward", RIDDLE_BONUS_CHORE: "riddle", PARENT_POINTS_CHORE: "parent",
+        BADGE_REWARD_CHORE: "reward", RIDDLE_BONUS_CHORE: "riddle", PARENT_POINTS_CHORE: "parent", MUSTDO_DAY_CHORE: "parent",
         OLD_PARENT_CHORE: "chore",  # those entries counted as chores, and keep doing so
     }.get(chore.name, "quiz")
 

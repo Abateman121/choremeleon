@@ -454,6 +454,9 @@ def waiting_tick() -> None:
     db = SessionLocal()
     try:
         released = required.release_waiting(db)
+        for kid_id in db.execute(select(models.Kid.id)).scalars().all():
+            required.sync_day_bonus(db, kid_id)
+        db.commit()
     finally:
         db.close()
     for kid_name, _, what in released:
