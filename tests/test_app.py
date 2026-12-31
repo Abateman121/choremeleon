@@ -1499,7 +1499,7 @@ def test_excused_must_dos(client):
     # A whole past day: no longer missed, and the settled Payday is worked out again
     wed, fri = last + timedelta(days=2), last + timedelta(days=4)
     page = client.get(f"/parent/must-dos?excuse_day={wed}").text
-    assert "Excuse Wednesday" in page and "Xmas bed, Xmas dust" in page
+    assert "Mark done or excuse Wednesday" in page and "Xmas bed, Xmas dust" in page
     assert "counts+as+earned" in post("excuse-day", day=wed, kid_id=kid_id)
     assert result() == (6, 1, True)
     page = client.get(f"/parent/must-dos?week={wed}").text
@@ -1738,3 +1738,38 @@ def test_daily_must_do_bonus(client):
     with _db() as db:  # counts like "Add points" (weekly score), not as a chore
         from app import achievements
         assert achievements._kind(type("C", (), {"chore": required._bonus_chore(db)})()) == "parent"
+
+
+def test_mark_past_must_dos_done(client):
+    from datetime import datetime, timedelta
+
+    from app import required
+
+    today = required.today()
+    yesterday = today - timedelta(days=1)
+    with _db() as db:
+        kid = models.Kid(name="Forgetful Kid"); db.add(kid); db.flush()
+        bed = models.RequiredChore(kid_id=kid.id, name="Forgot bed", days="0123456", created_at=datetime(2026, 1, 1))
+        teeth = models.RequiredChore(kid_id=kid.id, name="Forgot teeth", days="0123456", created_at=datetime(2026, 1, 1))
+        db.add_all([bed, teeth]); db.commit(); kid_id, bed_id, teeth_id = kid.id, bed.id, teeth.id
+    # one must-do, yesterday
+    page = client.get(f"/parent/must-dos?day={yesterday.isoformat()}&kid={kid_id}&chore={bed_id}").text
+    assert "Mark as done" in page and "Excuse just this day" in page
+    r = client.post("/parent/must-dos/day", data={"action": "done", "day": yesterday.isoformat(), "kid_id": kid_id, "chore_id": bed_id},
+                    follow_redirects=False)
+    assert "marked+done" in r.headers["location"]
+    with _db() as db:
+        assert dict(required.todays_list(db, kid_id, yesterday)) == {db.get(models.RequiredChore, bed_id): True,
+                                                                     db.get(models.RequiredChore, teeth_id): False}
+    # the rest of the day at once
+    assert "Done" in client.get(f"/parent/must-dos?excuse_day={yesterday.isoformat()}").text
+    r = client.post("/parent/must-dos/excuse-day", data={"day": yesterday.isoformat(), "kid_id": kid_id, "mode": "done"}, follow_redirects=False)
+    assert "is+marked+done+for+Forgetful+Kid" in r.headers["location"]
+    with _db() as db:
+        assert all(done for _, done in required.todays_list(db, kid_id, yesterday))
+    # not for a day that hasn't happened yet
+    tomorrow = today + timedelta(days=1)
+    r = client.post("/parent/must-dos/day", data={"action": "done", "day": tomorrow.isoformat(), "kid_id": kid_id, "chore_id": bed_id},
+                    follow_redirects=False)
+    assert "error" in r.headers["location"]
+    assert "Mark as done" not in client.get(f"/parent/must-dos?day={tomorrow.isoformat()}&kid={kid_id}&chore={bed_id}").text
