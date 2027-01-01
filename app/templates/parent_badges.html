@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Badges — Parent — Choremeleon{% endblock %}
+{% block content %}
+
+<header class="page-header">
+  <h1>🎖️ Badges</h1>
+  <p class="muted">Build your own badges, hand some out yourself, and change or turn off the built-in ones. Changes to points count from now on; badges already earned keep what they paid.</p>
+  <nav class="admin-nav">
+    <a href="/parent">Quick actions</a>
+    <a href="/parent/kids">Kids</a>
+    <a href="/parent/chores">Chores</a>
+    <a href="/parent/must-dos">Must-dos</a>
+    <a href="/parent/categories">Categories</a>
+    <a href="/parent/rewards">Rewards</a>
+    <a href="/parent/badges" class="active">Badges</a>
+    <a href="/parent/history">History</a>
+    <a href="/parent/reading">Reading</a>
+    <a href="/parent/api-keys">API keys</a>
+    <a href="/admin">Admin</a>
+  </nav>
+</header>
+
+{% macro pic(spec) %}{% if spec.image %}<img class="badge-pic" src="/badge-image/{{ spec.image }}" alt="" width="40" height="40">{% else %}<span class="badge-pic-emoji">{{ spec.emoji }}</span>{% endif %}{% endmacro %}
+{% macro picture_form(key, has_image) %}
+  <form method="post" action="/parent/badges/picture" enctype="multipart/form-data" class="inline-form badge-picture-form">
+    <input type="hidden" name="key" value="{{ key }}">
+    <label class="small">Picture <input type="file" name="picture" accept="image/png,image/jpeg,image/webp"></label>
+    <button type="submit" class="btn btn-small">Upload</button>
+    {% if has_image %}<button type="submit" name="remove" value="1" class="btn btn-small btn-ghost">Remove picture</button>{% endif %}
+  </form>
+{% endmacro %}
+{% macro rule_fields(b=None) %}
+  <div class="form-row"><label>How is it earned?</label>
+    <select name="rule">{% for k, label in rules.items() %}<option value="{{ k }}"{% if b and b.rule == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="form-row"><label>Chore <span class="muted small">(for "a chore done N times")</span></label>
+    <select name="chore_id"><option value="0">—</option>{% for c in chores %}<option value="{{ c.id }}"{% if b and b.chore_id == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+  <div class="form-row"><label>Must-do <span class="muted small">(for "a must-do done N times")</span></label>
+    <select name="must_do_name"><option value="">—</option>{% for n in must_dos %}<option{% if b and b.must_do_name == n %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+  <div class="form-row"><label>Reach <span class="muted small">(for "reach a number")</span></label>
+    <select name="metric"><option value="">—</option>{% for k, (label, unit) in metrics.items() %}<option value="{{ k }}"{% if b and b.metric == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="form-row"><label>N (how many)</label><input type="number" name="target" min="1" max="100000" value="{{ b.target if b else 10 }}"></div>
+  <div class="form-row"><label>For</label>
+    <select name="kid_id"><option value="0">Every kid</option>{% for k in kids %}<option value="{{ k.id }}"{% if b and b.kid_id == k.id %} selected{% endif %}>{{ k.avatar_emoji }} {{ k.name }} only</option>{% endfor %}</select></div>
+  <div class="form-row form-row-checkbox"><label><input type="checkbox" name="repeatable"{% if b and b.repeatable %} checked{% endif %}> Can be handed out again and again (only for "handed out by a parent")</label></div>
+{% endmacro %}
+
+<section class="card">
+  <h2 class="section-title">Your badges</h2>
+  {% if custom %}
+  <ul class="manage-list">
+    {% for b, n in custom %}
+    <li class="manage-row">
+      <details>
+        <summary class="manage-summary">
+          <span class="manage-name">{{ pic(b) }} {{ b.name }}{% if not b.is_active %} <span class="badge-tag">off</span>{% endif %}</span>
+          <span class="muted small">+{{ b.points }} pts · {{ rules[b.rule] }}{% if b.rule == 'chore' and b.chore %}: {{ b.chore.name }} ×{{ b.target }}{% elif b.rule == 'must_do' %}: {{ b.must_do_name }} ×{{ b.target }}{% elif b.rule == 'metric' %}: {{ metrics[b.metric][0] }} {{ '{:,}'.format(b.target) }}{% elif b.repeatable %} (again and again){% endif %}{% if b.kid %} · {{ b.kid.name }} only{% endif %} · earned {{ n }}×</span>
+        </summary>
+        {% if b.rule == 'parent' and b.is_active %}
+        <form method="post" action="/parent/badges/{{ b.id }}/give" class="inline-form">
+          <select name="kid_id">{% for k in kids if not b.kid_id or k.id == b.kid_id %}<option value="{{ k.id }}">{{ k.avatar_emoji }} {{ k.name }}</option>{% endfor %}</select>
+          <button type="submit" class="btn btn-primary">🎁 Give badge</button>
+        </form>
+        {% endif %}
+        {{ picture_form(b.key, b.image) }}
+        <form method="post" action="/parent/badges/{{ b.id }}/edit" class="stack-form">
+          <div class="form-row"><label>Name</label><input type="text" name="name" value="{{ b.name }}" maxlength="64" required></div>
+          <div class="form-row"><label>Emoji</label><input type="text" name="emoji" value="{{ b.emoji }}" maxlength="8"></div>
+          <div class="form-row"><label>Description</label><input type="text" name="description" value="{{ b.description }}" maxlength="256"></div>
+          <div class="form-row"><label>Points</label><input type="number" name="points" min="0" max="1000" value="{{ b.points }}"></div>
+          {{ rule_fields(b) }}
+          <div class="form-row form-row-checkbox"><label><input type="checkbox" name="is_active"{% if b.is_active %} checked{% endif %}> On</label></div>
+          <div class="row-actions"><button type="submit" class="btn btn-primary">Save</button></div>
+        </form>
+        {% if not n %}
+        <form method="post" action="/parent/badges/{{ b.id }}/delete" class="delete-form" data-confirm="Delete the badge '{{ b.name }}'?"><button type="submit" class="btn btn-danger">🗑️ Delete</button></form>
+        {% endif %}
+      </details>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">No badges of your own yet. Build one below.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2 class="section-title">New badge</h2>
+  <form method="post" action="/parent/badges/add" class="stack-form">
+    <div class="form-row"><label>Name</label><input type="text" name="name" maxlength="64" required placeholder="e.g. Koda's Best Friend"></div>
+    <div class="form-row"><label>Emoji</label><input type="text" name="emoji" maxlength="8" value="🏅"></div>
+    <div class="form-row"><label>Description</label><input type="text" name="description" maxlength="256" placeholder="e.g. Feed Koda 20 times."></div>
+    <div class="form-row"><label>Points</label><input type="number" name="points" min="0" max="1000" value="5"></div>
+    {{ rule_fields() }}
+    <p class="muted small">Automatic badges count from when badges started, like the built-in ones, so a kid may earn one right away. You can add a picture after saving.</p>
+    <button type="submit" class="btn btn-primary">Add badge</button>
+  </form>
+</section>
+
+<section class="card" id="builtin">
+  <h2 class="section-title">Built-in badges</h2>
+  <p class="muted small">The rules stay as they are; you can change how a badge looks, what it pays, or turn it off (kids keep badges they already earned).</p>
+  <ul class="manage-list">
+    {% for s in builtin %}
+    <li class="manage-row">
+      <details>
+        <summary class="manage-summary">
+          <span class="manage-name">{{ pic(s) }} {{ s.name }}{% if not s.active %} <span class="badge-tag">off</span>{% endif %}</span>
+          <span class="muted small">+{{ s.points }} pts{% if s.weekly %} each week{% endif %} · {{ s.description }} · earned {{ s.earned_count }}×</span>
+        </summary>
+        {{ picture_form(s.key, s.image) }}
+        <form method="post" action="/parent/badges/builtin/{{ s.key }}" class="stack-form">
+          <div class="form-row"><label>Name</label><input type="text" name="name" value="{{ s.name }}" maxlength="64"></div>
+          <div class="form-row"><label>Emoji</label><input type="text" name="emoji" value="{{ s.emoji }}" maxlength="8"></div>
+          <div class="form-row"><label>Description</label><input type="text" name="description" value="{{ s.description }}" maxlength="256"></div>
+          <div class="form-row"><label>Points <span class="muted small">(came with {{ s.default.points }})</span></label><input type="number" name="points" min="0" max="1000" value="{{ s.points }}"></div>
+          <div class="form-row form-row-checkbox"><label><input type="checkbox" name="is_active"{% if s.active %} checked{% endif %}> On</label></div>
+          <div class="row-actions"><button type="submit" class="btn btn-primary">Save</button>
+            <button type="submit" name="reset" value="1" class="btn btn-ghost">Back to how it came</button></div>
+        </form>
+      </details>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% endblock %}

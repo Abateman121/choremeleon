@@ -136,7 +136,7 @@
     {% for b in badges %}
       <div class="badge {% if b.earned %}badge-earned{% else %}badge-locked{% if b.progress and b.progress[0] %} badge-going{% endif %}{% endif %}"
            title="{{ b.description }}{% if b.earned and b.earned_at %} (Earned {{ b.earned_at | humantime }}){% endif %}">
-        <div class="badge-emoji">{{ b.emoji }}{% if (b.weekly or b.repeat) and b.count > 1 %}<span class="badge-count">×{{ b.count }}</span>{% endif %}</div>
+        <div class="badge-emoji">{% if b.image %}<img class="badge-pic" src="/badge-image/{{ b.image }}" alt="{{ b.emoji }}" width="48" height="48">{% else %}{{ b.emoji }}{% endif %}{% if (b.weekly or b.repeat) and b.count > 1 %}<span class="badge-count">×{{ b.count }}</span>{% endif %}</div>
         <div class="badge-name">{{ b.name }}</div>
         <div class="badge-desc">{{ b.description }}</div>
         {% if b.progress %}

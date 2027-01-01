@@ -536,6 +536,56 @@ class KidBadge(Base):
     kid: Mapped[Kid] = relationship()
 
 
+class BadgeSetting(Base):
+    """A parent's changes to a built-in badge (v0.33.0). None keeps the default.
+    Points changes apply to badges earned from then on."""
+
+    __tablename__ = "badge_settings"
+
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(64))
+    emoji: Mapped[str | None] = mapped_column(String(8))
+    description: Mapped[str | None] = mapped_column(String(256))
+    points: Mapped[int | None] = mapped_column(Integer)
+    image: Mapped[str | None] = mapped_column(String(64))  # file in the badge image folder, shown instead of the emoji
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+BADGE_RULE_PARENT = "parent"  # handed out by a parent
+BADGE_RULE_CHORE = "chore"  # a chore approved N times
+BADGE_RULE_MUST_DO = "must_do"  # a must-do (by name) ticked N times
+BADGE_RULE_METRIC = "metric"  # reach a number (see badges.METRICS)
+
+
+class CustomBadge(Base):
+    """A badge a parent built (v0.33.0). Earned ones are KidBadge rows with key "c<id>"."""
+
+    __tablename__ = "custom_badges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    emoji: Mapped[str] = mapped_column(String(8), default="🏅", nullable=False)
+    description: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    points: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    rule: Mapped[str] = mapped_column(String(16), default=BADGE_RULE_PARENT, nullable=False)
+    chore_id: Mapped[int | None] = mapped_column(ForeignKey("chores.id", ondelete="SET NULL"))
+    must_do_name: Mapped[str | None] = mapped_column(String(128))
+    metric: Mapped[str | None] = mapped_column(String(16))
+    target: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    kid_id: Mapped[int | None] = mapped_column(ForeignKey("kids.id", ondelete="CASCADE"))
+    repeatable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    image: Mapped[str | None] = mapped_column(String(64))  # file in the badge image folder, shown instead of the emoji
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    kid: Mapped[Kid | None] = relationship()
+    chore: Mapped["Chore | None"] = relationship()
+
+    @property
+    def key(self) -> str:
+        return f"c{self.id}"
+
+
 class Riddle(Base):
     """A home page note that hides a chore (v0.16.0, see app/riddles.py).
 

@@ -661,8 +661,8 @@ def reading_finish(
         new = [b for b in badges.sync_all(db) if b.kid_id == attempt.kid_id]
         if new:
             names = ", ".join(
-                f"{achievements.BADGES_BY_KEY[b.badge_key]['emoji']} {achievements.BADGES_BY_KEY[b.badge_key]['name']} (+{b.points})"
-                for b in new
+                f"{s['emoji']} {s['name']} (+{b.points})"
+                for b in new if (s := badges.spec_for(db, b.badge_key))
             )
             return redirect(f"/reading/attempt/{attempt.id}", msg=f"🏅 New badge: {names}")
     return redirect(f"/reading/attempt/{attempt.id}")

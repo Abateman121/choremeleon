@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import achievements, admin, ereader, logfile, models, notify, oidc, payday, reading, required, riddles, timed
+from app import achievements, admin, badge_admin, ereader, logfile, models, notify, oidc, payday, reading, required, riddles, timed
 from app import badges as badge_awards
 from app.auth import (
     SESSION_EPOCH_SETTING,
@@ -252,6 +252,7 @@ app.add_middleware(SecureCookieOnHttps)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(admin.router)
 app.include_router(oidc.router)
+app.include_router(badge_admin.router)
 app.include_router(reading.router)
 app.include_router(ereader.router)
 app.include_router(required.router)
@@ -495,7 +496,7 @@ def _week_results(db: Session, week: date) -> list[dict]:
     earned, spent, deducted = totals["earned"], totals["spent"], totals["deducted"]
     badges: dict[int, list[dict]] = defaultdict(list)
     for b in db.execute(select(models.KidBadge).where(models.KidBadge.period == week.isoformat())).scalars():
-        spec = achievements.BADGES_BY_KEY.get(b.badge_key)
+        spec = badge_awards.spec_for(db, b.badge_key)
         if spec:
             badges[b.kid_id].append(spec)
     paydays = {
@@ -2716,3 +2717,4 @@ def pwa_manifest() -> JSONResponse:
 app.include_router(reading.parent_router, dependencies=[Depends(_require_parent_or_redirect)])
 app.include_router(required.parent_router, dependencies=[Depends(_require_parent_or_redirect)])
 app.include_router(payday.parent_router, dependencies=[Depends(_require_parent_or_redirect)])
+app.include_router(badge_admin.parent_router, dependencies=[Depends(_require_parent_or_redirect)])

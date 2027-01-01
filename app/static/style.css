@@ -1646,3 +1646,9 @@ a.mdw-name { color: inherit; text-decoration: underline dotted; text-underline-o
 .login-or { margin: 14px 0 8px; }
 .btn-sso { display: inline-block; text-align: center; }
 .settings-subhead { margin: 18px 0 4px; font-size: 1.05rem; }
+
+/* Badge builder (v0.33.0): pictures instead of emoji */
+.badge-pic { width: 48px; height: 48px; object-fit: contain; border-radius: 50%; vertical-align: middle; }
+.manage-name .badge-pic { width: 28px; height: 28px; }
+.badge-pic-emoji { display: inline-block; width: 28px; text-align: center; }
+.badge-picture-form { margin: 8px 0; gap: 6px; flex-wrap: wrap; }

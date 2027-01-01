@@ -1773,3 +1773,65 @@ def test_mark_past_must_dos_done(client):
                     follow_redirects=False)
     assert "error" in r.headers["location"]
     assert "Mark as done" not in client.get(f"/parent/must-dos?day={tomorrow.isoformat()}&kid={kid_id}&chore={bed_id}").text
+
+
+def test_badge_builder(client):
+    from app import badges
+
+    with _db() as db:
+        kid = models.Kid(name="Badge Kid"); other = models.Kid(name="Other Badge Kid")
+        chore = models.Chore(name="Walk the builder dog", points=5)
+        db.add_all([kid, other, chore]); db.commit(); kid_id, other_id, chore_id = kid.id, other.id, chore.id
+    assert "Build your own badges" in client.get("/parent/badges").text
+    # handed out by a parent, again and again
+    r = client.post("/parent/badges/add", data={"name": "Kindness Award", "emoji": "💖", "points": "7", "rule": "parent", "repeatable": "on"},
+                    follow_redirects=False)
+    assert "Added" in r.headers["location"]
+    with _db() as db:
+        kind = db.execute(select(models.CustomBadge).where(models.CustomBadge.name == "Kindness Award")).scalar_one(); kind_id = kind.id
+    for _ in range(2):
+        assert "Gave" in client.post(f"/parent/badges/{kind_id}/give", data={"kid_id": kid_id}, follow_redirects=False).headers["location"]
+    with _db() as db:
+        rows = db.execute(select(models.KidBadge).where(models.KidBadge.badge_key == f"c{kind_id}")).scalars().all()
+        assert [r.points for r in rows] == [7, 7] and sorted(r.period for r in rows) == ["p1", "p2"]
+        paid = db.execute(select(models.ChoreCompletion).where(models.ChoreCompletion.kid_id == kid_id,
+                          models.ChoreCompletion.note.like("%Kindness Award%"))).scalars().all()
+        assert len(paid) == 2
+    # a chore done 2 times, only for one kid
+    client.post("/parent/badges/add", data={"name": "Dog Walker", "points": "4", "rule": "chore", "chore_id": chore_id, "target": "2", "kid_id": kid_id})
+    with _db() as db:
+        walker = db.execute(select(models.CustomBadge).where(models.CustomBadge.name == "Dog Walker")).scalar_one(); walker_id = walker.id
+        for k in (kid_id, other_id):
+            for _ in range(2):
+                db.add(models.ChoreCompletion(kid_id=k, chore_id=chore_id, points_earned=5, base_points=5,
+                                              status=models.STATUS_APPROVED, completed_at=badges._utcnow()))
+        db.commit()
+        badges.sync_all(db)
+        got = db.execute(select(models.KidBadge.kid_id).where(models.KidBadge.badge_key == f"c{walker_id}")).scalars().all()
+        assert got == [kid_id]  # not the other kid: it's only for Badge Kid
+        board = {b["key"]: b for b in badges.badge_board(db, db.get(models.Kid, other_id))}
+        assert f"c{walker_id}" not in board and f"c{kind_id}" in board
+    # built-in: change points, turn one off
+    r = client.post("/parent/badges/builtin/half_century", data={"name": "Fifty!", "emoji": "💵", "description": "Earn 50 points.",
+                    "points": "9", "is_active": "on"}, follow_redirects=False)
+    assert "Saved" in r.headers["location"]
+    client.post("/parent/badges/builtin/big_spender", data={"name": "Big Spender", "points": "2"})  # no is_active = off
+    with _db() as db:
+        assert badges.spec_for(db, "half_century")["points"] == 9 and badges.spec_for(db, "half_century")["name"] == "Fifty!"
+        assert not badges.spec_for(db, "big_spender")["active"]
+        board = {b["key"] for b in badges.badge_board(db, db.get(models.Kid, kid_id))}
+        assert "big_spender" not in board
+    client.post("/parent/badges/builtin/half_century", data={"reset": "1"})
+    with _db() as db:
+        assert badges.spec_for(db, "half_century")["points"] == 2
+    # pictures: PNG accepted, anything else refused
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+    r = client.post("/parent/badges/picture", data={"key": f"c{kind_id}"}, files={"picture": ("a.png", png, "image/png")}, follow_redirects=False)
+    assert "Picture+saved" in r.headers["location"]
+    with _db() as db:
+        name = db.get(models.CustomBadge, kind_id).image
+    assert client.get(f"/badge-image/{name}").content == png
+    r = client.post("/parent/badges/picture", data={"key": "half_century"}, files={"picture": ("a.txt", b"hello", "text/plain")}, follow_redirects=False)
+    assert "error" in r.headers["location"]
+    # an earned badge can't be deleted, only turned off
+    assert "error" in client.post(f"/parent/badges/{kind_id}/delete", follow_redirects=False).headers["location"]
