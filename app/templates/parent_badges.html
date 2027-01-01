@@ -22,6 +22,26 @@
 
 {% macro pic(spec) %}{% if spec.image %}<img class="badge-pic" src="/badge-image/{{ spec.image }}" alt="" width="40" height="40">{% else %}<span class="badge-pic-emoji">{{ spec.emoji }}</span>{% endif %}{% endmacro %}
 {% macro picture_form(key, has_image) %}
+  <div id="pic-{{ key }}" class="badge-ai">
+  {% set j = jobs.get(key) %}
+  {% if j and j.job.status in ('queued', 'running') %}
+    <p class="small">🎨 Drawing suggestions on the PC… refresh this page in a minute.</p>
+  {% elif j and j.job.status == 'done' %}
+    <p class="small">Pick a picture:</p>
+    <div class="badge-ai-choices">
+      {% for f in j.files %}
+      <form method="post" action="/parent/badges/pick" class="badge-ai-choice"><input type="hidden" name="job_id" value="{{ j.job.id }}"><input type="hidden" name="choice" value="{{ f }}">
+        <img src="/badge-image/{{ f }}" alt="Suggestion {{ loop.index }}" width="96" height="96"><button type="submit" class="btn btn-small btn-primary">Use this</button></form>
+      {% endfor %}
+    </div>
+    <form method="post" action="/parent/badges/pick" class="inline-form"><input type="hidden" name="job_id" value="{{ j.job.id }}"><button type="submit" class="btn btn-small btn-ghost">None of these</button></form>
+  {% elif j and j.job.status == 'failed' %}
+    <p class="small error-text">Couldn't draw pictures: {{ j.job.error }}</p>
+  {% endif %}
+  {% if ai_ready and not (j and j.job.status in ('queued', 'running')) %}
+    <form method="post" action="/parent/badges/generate" class="inline-form"><input type="hidden" name="key" value="{{ key }}"><button type="submit" class="btn btn-small">🎨 Generate picture</button></form>
+  {% endif %}
+  </div>
   <form method="post" action="/parent/badges/picture" enctype="multipart/form-data" class="inline-form badge-picture-form">
     <input type="hidden" name="key" value="{{ key }}">
     <label class="small">Picture <input type="file" name="picture" accept="image/png,image/jpeg,image/webp"></label>

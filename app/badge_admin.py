@@ -9,17 +9,18 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import secrets
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import achievements, badges, models
+from app import achievements, badge_ai, badges, models
 from app.database import _DATA_DIR, get_db
 from app.web import redirect, render
 
@@ -79,8 +80,11 @@ def parent_badges(request: Request, db: Session = Depends(get_db)) -> HTMLRespon
     kids = db.execute(select(models.Kid).order_by(models.Kid.name)).scalars().all()
     chores = db.execute(select(models.Chore).where(models.Chore.is_system.is_(False)).order_by(models.Chore.name)).scalars().all()
     must_dos = sorted({n for (n,) in db.execute(select(models.RequiredChore.name))}, key=str.casefold)
+    jobs = {j.badge_key: {"job": j, "files": json.loads(j.files or "[]")} for j in db.execute(
+        select(models.BadgePictureJob).where(models.BadgePictureJob.status.in_(("queued", "running", "done", "failed")))
+        .order_by(models.BadgePictureJob.id)).scalars()}
     return render(request, "parent_badges.html", builtin=builtin, custom=custom, kids=kids, chores=chores,
-                  must_dos=must_dos, metrics=badges.METRICS, rules=_RULES)
+                  must_dos=must_dos, metrics=badges.METRICS, rules=_RULES, jobs=jobs, ai_ready=badge_ai.configured(db))
 
 
 _RULES = {
@@ -217,6 +221,68 @@ def parent_badges_builtin(
     db.add(setting)
     db.commit()
     return redirect(BACK + "#builtin", msg=f"Saved '{setting.name or default['name']}'.")
+
+
+def _picture_target(db: Session, key: str):
+    """The row that holds a badge's picture: its BadgeSetting (built-in) or CustomBadge; None if unknown."""
+    cid = badges._custom_id(key)
+    if cid is not None:
+        return db.get(models.CustomBadge, cid)
+    if key not in achievements.BADGES_BY_KEY:
+        return None
+    target = db.get(models.BadgeSetting, key)
+    if target is None:
+        target = models.BadgeSetting(key=key)
+        db.add(target)
+    return target
+
+
+def _drop_files(names: list[str], keep: str | None = None) -> None:
+    for n in names:
+        if n != keep and _NAME.match(n):
+            (IMAGE_DIR / n).unlink(missing_ok=True)
+
+
+@parent_router.post("/parent/badges/generate")
+def parent_badges_generate(key: Annotated[str, Form()], background: BackgroundTasks, db: Session = Depends(get_db)) -> RedirectResponse:
+    """Ask ComfyUI (the family's own GPU) for picture suggestions for one badge."""
+    if not badge_ai.configured(db):
+        return redirect(BACK, error="Badge pictures aren't set up: the admin adds the ComfyUI address on /admin.")
+    if badges.spec_for(db, key) is None:
+        return redirect(BACK, error="Badge not found.")
+    busy = db.execute(select(models.BadgePictureJob.id).where(
+        models.BadgePictureJob.status.in_(("queued", "running")))).first()
+    if busy:
+        return redirect(BACK, error="Another badge picture is being drawn. Try again when it's done.")
+    for old in db.execute(select(models.BadgePictureJob).where(
+            models.BadgePictureJob.badge_key == key, models.BadgePictureJob.status.in_(("done", "failed")))).scalars():
+        _drop_files(json.loads(old.files or "[]"))  # unpicked suggestions from an earlier try
+        old.status = "used"
+    job = models.BadgePictureJob(badge_key=key)
+    db.add(job)
+    db.commit()
+    background.add_task(badge_ai.run_job, job.id)
+    return redirect(BACK + f"#pic-{key}", msg=f"🎨 Drawing {badge_ai.SUGGESTIONS} suggestions on the PC. Takes about a minute; refresh this page to see them.")
+
+
+@parent_router.post("/parent/badges/pick")
+def parent_badges_pick(job_id: Annotated[int, Form()], choice: Annotated[str, Form()] = "", db: Session = Depends(get_db)) -> RedirectResponse:
+    """Use one suggested picture (`choice` = its file name), or none (empty)."""
+    job = db.get(models.BadgePictureJob, job_id)
+    if job is None or job.status != "done":
+        return redirect(BACK, error="Those suggestions are gone. Generate new ones.")
+    files = json.loads(job.files or "[]")
+    if choice and choice not in files:
+        return redirect(BACK, error="Pick one of the suggestions.")
+    if choice:
+        target = _picture_target(db, job.badge_key)
+        if target is None:
+            return redirect(BACK, error="Badge not found.")
+        target.image = choice
+    _drop_files(files, keep=choice or None)
+    job.status = "used"
+    db.commit()
+    return redirect(BACK + f"#pic-{job.badge_key}", msg="Picture saved." if choice else "Suggestions thrown away; the badge keeps its look.")
 
 
 @parent_router.post("/parent/badges/picture")

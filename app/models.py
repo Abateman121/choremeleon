@@ -551,6 +551,21 @@ class BadgeSetting(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
+class BadgePictureJob(Base):
+    """A "Generate picture" request (v0.34.0): ComfyUI draws a few suggestions for one badge,
+    the parent picks one. `files` = JSON list of candidate file names in the badge image folder."""
+
+    __tablename__ = "badge_picture_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    badge_key: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued", nullable=False)  # queued/running/done/failed/used
+    error: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    files: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 BADGE_RULE_PARENT = "parent"  # handed out by a parent
 BADGE_RULE_CHORE = "chore"  # a chore approved N times
 BADGE_RULE_MUST_DO = "must_do"  # a must-do (by name) ticked N times

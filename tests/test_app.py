@@ -1835,3 +1835,50 @@ def test_badge_builder(client):
     assert "error" in r.headers["location"]
     # an earned badge can't be deleted, only turned off
     assert "error" in client.post(f"/parent/badges/{kind_id}/delete", follow_redirects=False).headers["location"]
+
+
+def test_badge_pictures_from_comfyui(client, monkeypatch):
+    import io
+    import json
+
+    from PIL import Image
+
+    from app import badge_ai, notify
+
+    def png(color):
+        out = io.BytesIO(); Image.new("RGB", (1024, 1024), color).save(out, "PNG"); return out.getvalue()
+
+    page = client.get("/parent/badges").text
+    assert "Generate picture" not in page  # not set up yet
+    with _db() as db:
+        notify.set_setting(db, "badge_ai_url", "http://comfy.test:8188"); db.commit()
+    seen = {}
+
+    def fake_draw(url, prompt, model, timeout=0):
+        seen.update(url=url, prompt=prompt, model=model)
+        return [png("red"), png("blue"), png("green"), png("yellow")]
+
+    monkeypatch.setattr(badge_ai, "draw", fake_draw)
+    assert "Generate picture" in client.get("/parent/badges").text
+    r = client.post("/parent/badges/generate", data={"key": "bookworm"}, follow_redirects=False)
+    assert "Drawing" in r.headers["location"]  # TestClient runs the background task right away
+    assert seen["url"] == "http://comfy.test:8188" and "no text" in seen["prompt"] and seen["model"].endswith(".safetensors")
+    with _db() as db:
+        job = db.execute(select(models.BadgePictureJob).order_by(models.BadgePictureJob.id.desc())).scalars().first()
+        files = json.loads(job.files)
+        assert job.status == "done" and len(files) == 4
+    assert client.get(f"/badge-image/{files[0]}").status_code == 200
+    with Image.open(io.BytesIO(client.get(f"/badge-image/{files[0]}").content)) as im:
+        assert max(im.size) == 256  # shrunk
+    assert "Use this" in client.get("/parent/badges").text
+    r = client.post("/parent/badges/pick", data={"job_id": job.id, "choice": files[2]}, follow_redirects=False)
+    assert "Picture+saved" in r.headers["location"]
+    with _db() as db:
+        assert db.get(models.BadgeSetting, "bookworm").image == files[2]
+    assert client.get(f"/badge-image/{files[0]}").status_code == 404  # unpicked ones are removed
+    # a failure is shown, not a crash
+    monkeypatch.setattr(badge_ai, "draw", lambda *a, **k: (_ for _ in ()).throw(TimeoutError("ComfyUI didn't finish in time")))
+    client.post("/parent/badges/generate", data={"key": "bookworm"})
+    assert "Couldn&#39;t draw pictures" in client.get("/parent/badges").text or "draw pictures" in client.get("/parent/badges").text
+    with _db() as db:
+        notify.set_setting(db, "badge_ai_url", ""); db.commit()

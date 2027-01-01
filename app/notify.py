@@ -72,6 +72,10 @@ SETTINGS: list[SettingSpec] = [
     SettingSpec("oidc_family_group", "", "Group allowed to sign in (empty = anyone the provider lets through)"),
     SettingSpec("oidc_auto_launch", "false", "Skip the button: go straight to the provider when sign-in is needed"),
     SettingSpec("remote_signin_required", "false", "Visitors from the internet must sign in first (home network, VPN and Tailscale never do)"),
+    # Badge pictures from ComfyUI (v0.34.0, app/badge_ai.py); empty URL = no Generate button
+    SettingSpec("badge_ai_url", "", "ComfyUI address for badge pictures (e.g. http://comfy-tunnel:8188)"),
+    SettingSpec("badge_ai_model", "sd_xl_base_1.0.safetensors", "ComfyUI checkpoint (model file) for badge pictures"),
+    SettingSpec("badge_ai_style", "a round cartoon achievement badge for a children's app, {subject}, bold clean vector style, bright cheerful colors, thick outline, centered, plain white background, no text", "Badge picture style ({subject} = the badge)"),
 ]
 SETTINGS_BY_KEY = {s.key: s for s in SETTINGS}
 SECRET_SETTING_KEYS = [s.key for s in SETTINGS if s.secret]
